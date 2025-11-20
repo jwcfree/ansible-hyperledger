@@ -1,0 +1,39 @@
+---
+- name: Install Hyperledger Fabric Operator for Kubernetes
+  hosts: localhost
+  connection: local
+  gather_facts: yes
+  become: no
+
+  vars:
+    ansible_python_interpreter: auto_silent
+
+  roles:
+    - role: preflight
+      tags: [preflight, checks]
+    
+    - role: cleanup
+      tags: [cleanup, install]
+      when: cleanup_enabled | default(true)
+    
+    - role: coredns
+      tags: [coredns, install]
+    
+    - role: istio
+      tags: [istio, install]
+    
+    - role: hlf-operator
+      tags: [hlf-operator, install]
+    
+    - role: ca
+      tags: [ca, install]
+    
+    - role: peer
+      tags: [peer, install]
+    
+    - role: orderer
+      tags: [orderer, install]
+    
+    - role: verification
+      tags: [verification, checks]
+

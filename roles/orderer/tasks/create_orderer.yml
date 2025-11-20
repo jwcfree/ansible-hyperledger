@@ -1,0 +1,50 @@
+---
+- name: Create orderer {{ orderer_instance.name }}
+  block:
+    - name: Create orderer {{ orderer_instance.name }}
+      shell: |
+        kubectl hlf ordnode create \
+          --image={{ orderer_image }} \
+          --version={{ orderer_version }} \
+          --storage-class={{ orderer_storage_class }} \
+          --enroll-id={{ orderer_instance.enroll_id }} \
+          --mspid={{ orderer_instance.mspid }} \
+          --enroll-pw={{ orderer_instance.enroll_pw }} \
+          --capacity={{ orderer_capacity }} \
+          --name={{ orderer_instance.name }} \
+          --ca-name={{ orderer_instance.ca_name }}.{{ orderer_instance.ca_namespace }}
+      register: orderer_create_result
+
+    - name: Wait for orderer to be ready
+      kubernetes.core.k8s_info:
+        api_version: hlf.kungfusoftware.es/v1alpha1
+        kind: FabricOrdererNode
+        name: "{{ orderer_instance.name }}"
+        namespace: "{{ k8s_namespace }}"
+      register: orderer_resource
+      until: 
+        - orderer_resource.resources | length > 0
+        - orderer_resource.resources[0].status.status == "Running" or orderer_resource.resources[0].status.phase == "Running"
+      retries: "{{ ((orderer_wait_timeout | default(120) | int) / 5) | int }}"
+      delay: 5
+      ignore_errors: true
+
+    - name: Wait for orderer pod to be ready
+      kubernetes.core.k8s_info:
+        kind: Pod
+        namespace: "{{ k8s_namespace }}"
+        label_selectors:
+          - "app=hlf-orderer"
+          - "release={{ orderer_instance.name }}"
+      register: orderer_pods
+      until: 
+        - orderer_pods.resources | length > 0
+        - orderer_pods.resources | selectattr('status.phase', 'equalto', 'Running') | list | length > 0
+        - orderer_pods.resources[0].status.containerStatuses[0].ready | default(false) | bool
+      retries: "{{ ((orderer_wait_timeout | default(120) | int) / 5) | int }}"
+      delay: 5
+
+    - name: Display orderer creation completion
+      debug:
+        msg: "✓ Orderer {{ orderer_instance.name }} created and running"
+

@@ -1,0 +1,5 @@
+---
+# Cleanup defaults
+cleanup_wait_timeout: 120
+cleanup_crd_retries: 5
+

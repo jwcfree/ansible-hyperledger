@@ -1,0 +1,26 @@
+---
+# CA defaults
+ca_image: "hyperledger/fabric-ca"
+ca_version: "1.5.15"
+ca_storage_class: "local-path"
+ca_capacity: "1Gi"
+ca_enroll_id: "enroll"
+ca_enroll_pw: "enrollpw"
+ca_wait_timeout: 120
+ca_retries: 3
+ca_pvc_wait_timeout: 90
+ca_init_wait_timeout: 60
+
+# CA instances
+ca_instances:
+  - name: "org1-ca"
+    hosts:
+      - "org1-ca.default.svc.cluster.local"
+      - "org1-ca.localho.st"
+    istio_port: 443
+  - name: "ord-ca"
+    hosts:
+      - "ord-ca.default.svc.cluster.local"
+      - "ord-ca.localho.st"
+    istio_port: 443
+

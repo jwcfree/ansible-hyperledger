@@ -1,0 +1,28 @@
+---
+- name: Register orderer identities and create orderers
+  block:
+    - name: Display orderer creation phase
+      debug:
+        msg: "Creating Orderers..."
+
+    - name: Register orderer identity
+      include_tasks: register_identity.yml
+      vars:
+        ca_name: "{{ orderer_instance.ca_name }}"
+        user: "{{ orderer_instance.enroll_id }}"
+        password: "{{ orderer_instance.enroll_pw }}"
+        user_type: "orderer"
+        mspid: "{{ orderer_instance.mspid }}"
+        ca_enroll_id: "{{ ca_enroll_id }}"
+        ca_enroll_pw: "{{ ca_enroll_pw }}"
+        target_namespace: "{{ k8s_namespace | default('default') | string }}"
+      loop: "{{ orderer_instances }}"
+      loop_control:
+        loop_var: orderer_instance
+
+    - name: Create orderer instances
+      include_tasks: create_orderer.yml
+      loop: "{{ orderer_instances }}"
+      loop_control:
+        loop_var: orderer_instance
+

@@ -1,0 +1,8 @@
+---
+# Istio defaults
+istio_version: "1.27.1"
+istio_ingress_http_nodeport: 30949
+istio_ingress_https_nodeport: 30950
+istio_wait_timeout: 180
+istio_cert_wait_time: 30
+

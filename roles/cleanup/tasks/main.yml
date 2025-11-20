@@ -1,0 +1,244 @@
+---
+- name: Complete cleanup of existing installation
+  block:
+    - name: Display cleanup phase
+      debug:
+        msg: "PHASE 1: Cleaning up existing installation..."
+
+    - name: Delete Hyperledger Fabric Custom Resources
+      kubernetes.core.k8s:
+        state: absent
+        api_version: "{{ item.api_version }}"
+        kind: "{{ item.kind }}"
+        namespace: "{{ item.namespace | default('') }}"
+        wait: false
+      loop:
+        - { api_version: "hlf.kungfusoftware.es/v1alpha1", kind: "FabricOrdererNode", namespace: "" }
+        - { api_version: "hlf.kungfusoftware.es/v1alpha1", kind: "FabricPeer", namespace: "" }
+        - { api_version: "hlf.kungfusoftware.es/v1alpha1", kind: "FabricCA", namespace: "" }
+        - { api_version: "hlf.kungfusoftware.es/v1alpha1", kind: "FabricChaincode", namespace: "" }
+        - { api_version: "hlf.kungfusoftware.es/v1alpha1", kind: "FabricMainChannel", namespace: "" }
+        - { api_version: "hlf.kungfusoftware.es/v1alpha1", kind: "FabricFollowerChannel", namespace: "" }
+      ignore_errors: true
+
+    - name: Wait for resources to be deleted
+      pause:
+        seconds: 20
+
+    - name: Delete Istio Gateway and VirtualServices in default namespace
+      kubernetes.core.k8s:
+        state: absent
+        kind: "{{ item }}"
+        namespace: default
+      loop:
+        - Gateway
+        - VirtualService
+      ignore_errors: true
+
+    - name: Uninstall Helm releases
+      kubernetes.core.helm:
+        name: hlf-operator
+        namespace: default
+        state: absent
+      ignore_errors: true
+
+    - name: Force delete HLF operator pods
+      kubernetes.core.k8s:
+        state: absent
+        kind: Pod
+        namespace: default
+        label_selectors:
+          - "app.kubernetes.io/name=hlf-operator"
+      ignore_errors: true
+
+    - name: Force delete Istio operator pods
+      kubernetes.core.k8s:
+        state: absent
+        kind: Pod
+        namespace: istio-operator
+        label_selectors:
+          - "name=istio-operator"
+      ignore_errors: true
+
+    - name: Check if Istio is installed
+      command: which istioctl
+      register: istioctl_check
+      changed_when: false
+      failed_when: false
+
+    - name: Download Istio if not present
+      get_url:
+        url: "https://istio.io/downloadIstio"
+        dest: "/tmp/download_istio.sh"
+        mode: '0755'
+      when: istioctl_check.rc != 0
+
+    - name: Download and extract Istio
+      shell: |
+        cd /tmp
+        ISTIO_VERSION={{ istio_version }} bash download_istio.sh
+      args:
+        creates: "/tmp/istio-{{ istio_version }}/bin/istioctl"
+      when: istioctl_check.rc != 0
+
+    - name: Uninstall Istio
+      shell: |
+        export PATH=/tmp/istio-{{ istio_version }}/bin:$PATH
+        istioctl uninstall --purge -y
+      ignore_errors: true
+      when: istioctl_check.rc == 0 or (stat is defined and stat.stat.exists)
+
+    - name: Delete Istio secrets
+      kubernetes.core.k8s:
+        state: absent
+        kind: Secret
+        namespace: istio-system
+      ignore_errors: true
+
+    - name: Delete specific Istio secrets
+      kubernetes.core.k8s:
+        state: absent
+        kind: Secret
+        name: "{{ item }}"
+        namespace: istio-system
+      loop:
+        - istio-ca-root-cert
+        - cacerts
+      ignore_errors: true
+
+    - name: Delete Istio namespaces
+      kubernetes.core.k8s:
+        state: absent
+        kind: Namespace
+        name: "{{ item }}"
+        wait: false
+      loop:
+        - istio-operator
+        - istio-system
+      ignore_errors: true
+
+    - name: Wait for namespace deletion
+      kubernetes.core.k8s_info:
+        kind: Namespace
+        name: "{{ item }}"
+      register: ns_check
+      until: ns_check.resources | length == 0
+      retries: "{{ ((cleanup_wait_timeout | default(120) | int) / 3) | int }}"
+      delay: 3
+      loop:
+        - istio-operator
+        - istio-system
+      ignore_errors: true
+
+    - name: Force delete namespace finalizers
+      kubernetes.core.k8s:
+        state: present
+        kind: Namespace
+        name: istio-system
+        definition:
+          metadata:
+            finalizers: null
+      ignore_errors: true
+
+    - name: Get HLF CRDs
+      shell: kubectl get crd 2>/dev/null | grep hlf.kungfusoftware.es | awk '{print $1}' || true
+      register: hlf_crds_output
+      changed_when: false
+      failed_when: false
+
+    - name: Delete HLF Custom Resource Definitions
+      kubernetes.core.k8s:
+        state: absent
+        kind: CustomResourceDefinition
+        name: "{{ item }}"
+        wait: false
+      loop: "{{ hlf_crds_output.stdout_lines | default([]) | select('match', '.*') | list }}"
+      ignore_errors: true
+      when: hlf_crds_output.stdout_lines | length > 0
+
+    - name: Get Istio CRDs
+      shell: kubectl get crd 2>/dev/null | grep istio.io | awk '{print $1}' || true
+      register: istio_crds_output
+      changed_when: false
+      failed_when: false
+
+    - name: Delete Istio Custom Resource Definitions
+      kubernetes.core.k8s:
+        state: absent
+        kind: CustomResourceDefinition
+        name: "{{ item }}"
+        wait: false
+      loop: "{{ istio_crds_output.stdout_lines | default([]) | select('match', '.*') | list }}"
+      ignore_errors: true
+      when: istio_crds_output.stdout_lines | length > 0
+
+    - name: Delete Istio webhooks
+      kubernetes.core.k8s:
+        state: absent
+        kind: "{{ item.kind }}"
+        name: "{{ item.name }}"
+      loop:
+        - { kind: "MutatingWebhookConfiguration", name: "istio-sidecar-injector" }
+        - { kind: "MutatingWebhookConfiguration", name: "istio-revision-tag-default" }
+        - { kind: "ValidatingWebhookConfiguration", name: "istio-validator-istio-system" }
+        - { kind: "ValidatingWebhookConfiguration", name: "istiod-default-validator" }
+      ignore_errors: true
+
+    - name: Delete CA secrets
+      kubernetes.core.k8s:
+        state: absent
+        kind: Secret
+        namespace: default
+        label_selectors:
+          - "app=hlf-ca"
+        wait: false
+      ignore_errors: true
+
+    - name: Delete specific CA secrets
+      kubernetes.core.k8s:
+        state: absent
+        kind: Secret
+        name: "{{ item }}"
+        namespace: default
+        wait: false
+      loop:
+        - org1-ca-ca
+        - org1-ca-tlsca
+        - ord-ca-ca
+        - ord-ca-tlsca
+        - wallet
+      ignore_errors: true
+
+    - name: Delete CA pods
+      kubernetes.core.k8s:
+        state: absent
+        kind: Pod
+        namespace: default
+        label_selectors:
+          - "app=hlf-ca"
+      ignore_errors: true
+
+    - name: Delete CA PVCs
+      kubernetes.core.k8s:
+        state: absent
+        kind: PersistentVolumeClaim
+        namespace: default
+        label_selectors:
+          - "app=hlf-ca"
+        wait: false
+      ignore_errors: true
+
+    - name: Wait for cluster to stabilize
+      pause:
+        seconds: 30
+
+    - name: Check cluster health
+      kubernetes.core.k8s_info:
+        kind: Node
+      register: cluster_nodes
+      changed_when: false
+
+    - name: Display cleanup completion
+      debug:
+        msg: "✓ Cleanup completed!"
+

@@ -1,0 +1,20 @@
+---
+# Peer defaults
+peer_image: "hyperledger/fabric-peer"
+peer_version: "2.5.10"
+peer_storage_class: "local-path"
+peer_capacity: "5Gi"
+peer_statedb: "leveldb"
+peer_wait_timeout: 120
+ca_enroll_id: "enroll"
+ca_enroll_pw: "enrollpw"
+
+# Peer instances
+peer_instances:
+  - name: "org1-peer0"
+    ca_name: "org1-ca"
+    ca_namespace: "default"
+    enroll_id: "peer"
+    enroll_pw: "peerpw"
+    mspid: "Org1MSP"
+

@@ -1,0 +1,123 @@
+---
+- name: Pre-flight checks
+  block:
+    - name: Display system information
+      debug:
+        msg: "Starting pre-flight checks for Hyperledger Fabric Operator installation"
+
+    - name: Check system time
+      command: date
+      register: system_date
+      changed_when: false
+
+    - name: Display system time
+      debug:
+        msg: "System time: {{ system_date.stdout }}"
+
+    - name: Check timezone
+      command: timedatectl show --property=Timezone --value
+      register: timezone
+      changed_when: false
+      failed_when: false
+
+    - name: Display timezone
+      debug:
+        msg: "Timezone: {{ timezone.stdout | default('unknown') }}"
+
+    - name: Check NTP synchronization
+      command: timedatectl show --property=NTPSynchronized --value
+      register: ntp_sync
+      changed_when: false
+      failed_when: false
+      when: preflight_check_ntp | default(true)
+
+    - name: Warn if NTP not synchronized
+      debug:
+        msg: "WARNING: System time is not synchronized with NTP! This may cause certificate validation issues."
+      when: 
+        - preflight_check_ntp | default(true)
+        - ntp_sync.stdout is defined
+        - ntp_sync.stdout == "no"
+
+    - name: Check kubectl connectivity
+      command: kubectl cluster-info
+      register: k8s_cluster_info
+      changed_when: false
+      when: preflight_check_kubectl | default(true)
+
+    - name: Verify kubectl connection
+      assert:
+        that:
+          - k8s_cluster_info.rc == 0
+        fail_msg: "Cannot connect to Kubernetes cluster. Please check kubectl configuration. Error: {{ k8s_cluster_info.stderr | default('Unknown error') }}"
+        success_msg: "Successfully connected to Kubernetes cluster"
+      when: preflight_check_kubectl | default(true)
+
+    - name: Get Kubernetes nodes
+      command: kubectl get nodes -o json
+      register: k8s_nodes_json
+      changed_when: false
+      when: preflight_check_kubectl | default(true)
+
+    - name: Parse nodes JSON
+      set_fact:
+        nodes_data: "{{ k8s_nodes_json.stdout | from_json }}"
+      when: 
+        - preflight_check_kubectl | default(true)
+        - k8s_nodes_json.rc == 0
+
+    - name: Display cluster nodes
+      debug:
+        msg: "Found {{ nodes_data['items'] | default([]) | length }} node(s) in cluster: {{ nodes_data['items'] | default([]) | map(attribute='metadata.name') | list }}"
+      when: preflight_check_kubectl | default(true)
+
+    - name: Check storage class
+      command: kubectl get storageclass {{ storage_class }} -o json
+      register: storage_class_info
+      changed_when: false
+      failed_when: false
+      when: preflight_check_storage_class | default(true)
+
+    - name: Verify storage class exists
+      assert:
+        that:
+          - storage_class_info.rc == 0
+        fail_msg: "StorageClass '{{ storage_class }}' not found!"
+        success_msg: "StorageClass '{{ storage_class }}' exists"
+      when: preflight_check_storage_class | default(true)
+
+    - name: Get all storage classes
+      command: kubectl get storageclass -o json
+      register: all_storage_classes_json
+      changed_when: false
+      when: 
+        - preflight_check_storage_class | default(true)
+        - storage_class_info.rc != 0
+
+    - name: Parse storage classes JSON
+      set_fact:
+        storage_classes_data: "{{ all_storage_classes_json.stdout | from_json }}"
+      when: 
+        - preflight_check_storage_class | default(true)
+        - storage_class_info.rc != 0
+        - all_storage_classes_json.rc == 0
+
+    - name: Extract storage class names
+      set_fact:
+        available_storage_classes: "{{ storage_classes_data['items'] | default([]) | map(attribute='metadata.name') | list }}"
+      when: 
+        - preflight_check_storage_class | default(true)
+        - storage_class_info.rc != 0
+        - all_storage_classes_json.rc == 0
+
+    - name: Show available storage classes
+      debug:
+        msg: "Available StorageClasses: {{ available_storage_classes | default([]) }}"
+      when: 
+        - preflight_check_storage_class | default(true)
+        - storage_class_info.rc != 0
+
+    - name: Pre-flight checks passed
+      debug:
+        msg: "✓ Pre-flight checks passed"
+

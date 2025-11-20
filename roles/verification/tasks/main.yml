@@ -1,0 +1,95 @@
+---
+- name: Verify installation
+  block:
+    - name: Display verification phase
+      debug:
+        msg: "PHASE 3: Verifying installation..."
+
+    - name: Get Certificate Authorities
+      kubernetes.core.k8s_info:
+        api_version: hlf.kungfusoftware.es/v1alpha1
+        kind: FabricCA
+        namespace: "{{ k8s_namespace }}"
+      register: fabric_cas
+
+    - name: Display Certificate Authorities
+      debug:
+        msg: "Certificate Authorities: {{ fabric_cas.resources | map(attribute='metadata.name') | list }}"
+
+    - name: Get Peers
+      kubernetes.core.k8s_info:
+        api_version: hlf.kungfusoftware.es/v1alpha1
+        kind: FabricPeer
+        namespace: "{{ k8s_namespace }}"
+      register: fabric_peers
+
+    - name: Display Peers
+      debug:
+        msg: "Peers: {{ fabric_peers.resources | map(attribute='metadata.name') | list }}"
+
+    - name: Get Orderer Nodes
+      kubernetes.core.k8s_info:
+        api_version: hlf.kungfusoftware.es/v1alpha1
+        kind: FabricOrdererNode
+        namespace: "{{ k8s_namespace }}"
+      register: fabric_orderers
+
+    - name: Display Orderer Nodes
+      debug:
+        msg: "Orderer Nodes: {{ fabric_orderers.resources | map(attribute='metadata.name') | list }}"
+
+    - name: Get HLF Pods
+      kubernetes.core.k8s_info:
+        kind: Pod
+        namespace: "{{ k8s_namespace }}"
+      register: all_pods
+
+    - name: Display HLF Pods
+      debug:
+        msg: "HLF Pods: {{ all_pods.resources | selectattr('metadata.name', 'match', '.*(ca|peer|ord).*') | map(attribute='metadata.name') | list }}"
+
+    - name: Get Istio Gateway
+      kubernetes.core.k8s_info:
+        kind: Gateway
+        namespace: "{{ k8s_namespace }}"
+      register: gateways
+
+    - name: Display Istio Gateway
+      debug:
+        msg: "Istio Gateway: {{ gateways.resources | map(attribute='metadata.name') | list }}"
+
+    - name: Get VirtualServices
+      kubernetes.core.k8s_info:
+        kind: VirtualService
+        namespace: "{{ k8s_namespace }}"
+      register: virtual_services
+
+    - name: Display VirtualServices
+      debug:
+        msg: "VirtualServices: {{ virtual_services.resources | map(attribute='metadata.name') | list }}"
+
+    - name: Display installation summary
+      debug:
+        msg: |
+          ==========================================
+          Installation completed successfully!
+          ==========================================
+          
+          Components installed:
+            ✅ Istio (v{{ istio_version }})
+            ✅ HLF Operator (v{{ hlf_operator_version }})
+            ✅ Certificate Authorities: {{ fabric_cas.resources | length }}
+            ✅ Peers: {{ fabric_peers.resources | length }}
+            ✅ Orderer Nodes: {{ fabric_orderers.resources | length }}
+          
+          Next steps:
+            1. Verify all components are in RUNNING state
+            2. Create a channel to connect peer and orderer
+            3. Deploy and test a chaincode
+          
+          Useful commands:
+            kubectl get fabriccas
+            kubectl get fabricpeers
+            kubectl get fabricorderernodes
+            kubectl get pods -n {{ k8s_namespace }}
+

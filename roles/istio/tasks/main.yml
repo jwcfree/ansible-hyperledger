@@ -1,0 +1,180 @@
+---
+- name: Install and configure Istio
+  block:
+    - name: Display Istio installation phase
+      debug:
+        msg: "Installing Istio..."
+
+    - name: Check if istioctl exists
+      command: which istioctl
+      register: istioctl_check
+      changed_when: false
+      failed_when: false
+
+    - name: Download Istio if not present
+      get_url:
+        url: "https://istio.io/downloadIstio"
+        dest: "/tmp/download_istio.sh"
+        mode: '0755'
+      when: istioctl_check.rc != 0
+
+    - name: Download and extract Istio
+      shell: |
+        cd /tmp
+        ISTIO_VERSION={{ istio_version }} bash download_istio.sh
+      args:
+        creates: "/tmp/istio-{{ istio_version }}/bin/istioctl"
+      when: istioctl_check.rc != 0
+
+    - name: Install Istio
+      shell: |
+        export PATH=/tmp/istio-{{ istio_version }}/bin:$PATH
+        istioctl install --set values.pilot.env.EXTERNAL_ISTIOD=false -y
+      register: istio_install
+      failed_when: false
+
+    - name: Calculate Istio retry count
+      set_fact:
+        istio_retry_count: "{{ ((istio_wait_timeout | default(180) | int) / 5) | int }}"
+
+    - name: Wait for Istio control plane
+      kubernetes.core.k8s_info:
+        kind: Pod
+        namespace: istio-system
+        label_selectors:
+          - "app=istiod"
+      register: istiod_pods
+      until: 
+        - istiod_pods.resources | length > 0
+        - istiod_pods.resources | selectattr('status.phase', 'equalto', 'Running') | list | length > 0
+      retries: "{{ istio_retry_count }}"
+      delay: 5
+
+    - name: Check Istio ingress gateway status (non-blocking)
+      kubernetes.core.k8s_info:
+        kind: Pod
+        namespace: istio-system
+        label_selectors:
+          - "app=istio-ingressgateway"
+      register: ingress_pods
+      failed_when: false
+      changed_when: false
+
+    - name: Display ingress gateway status
+      debug:
+        msg: "Istio ingress gateway pods: {{ ingress_pods.resources | default([]) | length }} (will be created when Service is configured)"
+      when: ingress_pods.resources | default([]) | length == 0
+
+    - name: Wait for Istio certificates
+      pause:
+        seconds: "{{ istio_cert_wait_time | default(30) }}"
+
+    - name: Disable automatic sidecar injection for default namespace
+      kubernetes.core.k8s:
+        state: present
+        kind: Namespace
+        name: default
+        definition:
+          metadata:
+            labels:
+              istio-injection: disabled
+
+    - name: Check if Istio ingress gateway service exists
+      kubernetes.core.k8s_info:
+        kind: Service
+        name: istio-ingressgateway
+        namespace: istio-system
+      register: ingress_service_check
+      failed_when: false
+      changed_when: false
+
+    - name: Delete existing Istio ingress gateway service (to reconfigure ports)
+      kubernetes.core.k8s:
+        state: absent
+        kind: Service
+        name: istio-ingressgateway
+        namespace: istio-system
+      ignore_errors: true
+      when: ingress_service_check.resources | length > 0
+
+    - name: Wait for service deletion and cleanup
+      pause:
+        seconds: 5
+      when: ingress_service_check.resources | length > 0
+
+    - name: Delete any existing svclb pods that might conflict
+      kubernetes.core.k8s:
+        state: absent
+        kind: Pod
+        namespace: istio-system
+        label_selectors:
+          - "svccontroller.k3s.cattle.io/svcName=istio-system/istio-ingressgateway"
+      ignore_errors: true
+
+    - name: Wait for pod cleanup
+      pause:
+        seconds: 3
+
+    - name: Configure Istio Ingress Gateway Service
+      kubernetes.core.k8s:
+        state: present
+        kind: Service
+        name: istio-ingressgateway
+        namespace: istio-system
+        definition:
+          metadata:
+            name: istio-ingressgateway
+            namespace: istio-system
+            labels:
+              app: istio-ingressgateway
+              istio: ingressgateway
+          spec:
+            type: NodePort
+            selector:
+              app: istio-ingressgateway
+              istio: ingressgateway
+            ports:
+            - port: 15021
+              targetPort: 15021
+              protocol: TCP
+              name: status-port
+            - port: 80
+              targetPort: 8080
+              protocol: TCP
+              name: http2
+              nodePort: "{{ istio_ingress_http_nodeport }}"
+            - port: 443
+              targetPort: 8443
+              protocol: TCP
+              name: https
+              nodePort: "{{ istio_ingress_https_nodeport }}"
+
+    - name: Create Fabric Gateway
+      kubernetes.core.k8s:
+        state: present
+        kind: Gateway
+        name: fabric-gateway
+        namespace: default
+        definition:
+          apiVersion: networking.istio.io/v1beta1
+          kind: Gateway
+          metadata:
+            name: fabric-gateway
+            namespace: default
+          spec:
+            selector:
+              istio: ingressgateway
+            servers:
+            - port:
+                number: 443
+                name: https
+                protocol: HTTPS
+              tls:
+                mode: PASSTHROUGH
+              hosts:
+              - "*.localho.st"
+
+    - name: Display Istio installation completion
+      debug:
+        msg: "✓ Istio installed and configured"
+

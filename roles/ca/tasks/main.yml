@@ -1,0 +1,13 @@
+---
+- name: Create Certificate Authorities
+  block:
+    - name: Display CA creation phase
+      debug:
+        msg: "Creating Certificate Authorities..."
+
+    - name: Create CA instances
+      include_tasks: create_ca.yml
+      loop: "{{ ca_instances }}"
+      loop_control:
+        loop_var: ca_instance
+

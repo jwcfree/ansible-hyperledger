@@ -1,0 +1,69 @@
+---
+- name: Configure CoreDNS for Fabric
+  block:
+    - name: Backup CoreDNS configuration
+      kubernetes.core.k8s_info:
+        kind: ConfigMap
+        name: coredns
+        namespace: kube-system
+      register: coredns_backup
+
+    - name: Save CoreDNS backup
+      copy:
+        content: "{{ coredns_backup.resources[0] | to_nice_yaml }}"
+        dest: "{{ coredns_backup_file }}"
+      when: coredns_backup.resources | length > 0
+
+    - name: Configure CoreDNS
+      kubernetes.core.k8s:
+        state: present
+        kind: ConfigMap
+        name: coredns
+        namespace: kube-system
+        definition:
+          data:
+            Corefile: |
+              .:53 {
+                  errors
+                  health {
+                     lameduck 5s
+                  }
+                  rewrite name regex (.*)\.localho\.st istio-ingressgateway.istio-system.svc.cluster.local
+                  hosts {
+                     fallthrough
+                  }
+                  ready
+                  kubernetes cluster.local in-addr.arpa ip6.arpa {
+                     pods insecure
+                     fallthrough in-addr.arpa ip6.arpa
+                     ttl 30
+                  }
+                  prometheus :9153
+                  forward . /etc/resolv.conf {
+                     max_concurrent 1000
+                  }
+                  cache 30
+                  loop
+                  reload
+                  loadbalance
+              }
+
+    - name: Restart CoreDNS deployment
+      shell: kubectl rollout restart deployment/coredns -n kube-system
+      changed_when: true
+
+    - name: Calculate retry count
+      set_fact:
+        coredns_retry_count: "{{ ((coredns_restart_timeout | default(60) | int) / 5) | int }}"
+
+    - name: Wait for CoreDNS rollout
+      shell: kubectl rollout status deployment/coredns -n kube-system --timeout={{ coredns_restart_timeout | default(60) }}s
+      register: coredns_rollout
+      until: coredns_rollout.rc == 0
+      retries: "{{ coredns_retry_count }}"
+      delay: 5
+
+    - name: Display CoreDNS configuration completion
+      debug:
+        msg: "✓ CoreDNS configured"
+

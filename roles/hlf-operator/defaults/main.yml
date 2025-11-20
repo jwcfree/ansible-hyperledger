@@ -1,0 +1,8 @@
+---
+# HLF Operator defaults
+hlf_operator_version: "1.13.0"
+hlf_operator_helm_repo: "https://kfsoftware.github.io/hlf-helm-charts"
+hlf_operator_helm_repo_name: "kfs"
+hlf_operator_namespace: "default"
+hlf_operator_wait_timeout: 180
+

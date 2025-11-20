@@ -1,0 +1,32 @@
+---
+# Global variables for Hyperledger Fabric Operator installation
+
+# Kubernetes configuration
+k8s_namespace: "default"
+
+# Storage configuration
+storage_class: "local-path"
+
+# Image versions
+peer_image: "hyperledger/fabric-peer"
+peer_version: "2.5.10"
+orderer_image: "hyperledger/fabric-orderer"
+orderer_version: "2.5.10"
+ca_image: "hyperledger/fabric-ca"
+ca_version: "1.5.15"
+
+# Istio configuration
+istio_version: "1.27.1"
+istio_ingress_http_nodeport: 30949
+istio_ingress_https_nodeport: 30950
+
+# HLF Operator configuration
+hlf_operator_version: "1.13.0"
+hlf_operator_helm_repo: "https://kfsoftware.github.io/hlf-helm-charts"
+hlf_operator_helm_repo_name: "kfs"
+
+# Timeouts (in seconds)
+default_wait_timeout: 180
+cleanup_wait_timeout: 120
+component_wait_timeout: 120
+

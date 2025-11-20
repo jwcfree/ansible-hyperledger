@@ -1,0 +1,117 @@
+---
+- name: Register {{ user_type }} identity {{ user }} with {{ ca_name }}
+  block:
+
+    - name: Get CA pod name
+      shell: |
+        kubectl get pod -l app=hlf-ca,release={{ ca_name }} -n {{ target_namespace }} -o jsonpath='{.items[0].metadata.name}'
+      register: ca_pod_name
+      until: ca_pod_name.stdout != ""
+      retries: 10
+      delay: 3
+
+    - name: Verify CA pod is running
+      kubernetes.core.k8s_info:
+        kind: Pod
+        name: "{{ ca_pod_name.stdout }}"
+        namespace: "{{ target_namespace }}"
+      register: ca_pod
+      until: ca_pod.resources[0].status.phase == "Running"
+      retries: 10
+      delay: 3
+
+    - name: Find TLS certificate path
+      shell: |
+        POD_NAME={{ ca_pod_name.stdout }}
+        for cert_path in \
+          "/var/hyperledger/tls/secret/tls.crt" \
+          "/var/hyperledger/fabric-ca/msp-tls-secret/tls.crt" \
+          "/var/hyperledger/fabric-ca-server/tls-cert.pem" \
+          "/var/hyperledger/fabric-ca/msp-secret/certfile" \
+          "/var/hyperledger/fabric-ca/ca-cert.pem"; do
+          if kubectl exec $POD_NAME -n {{ target_namespace }} -- test -f "$cert_path" 2>/dev/null; then
+            echo "$cert_path"
+            exit 0
+          fi
+        done
+        exit 1
+      register: tls_cert_path
+      until: tls_cert_path.rc == 0
+      retries: 5
+      delay: 3
+
+    - name: Set enrollment credentials
+      set_fact:
+        enroll_user: "{{ ca_enroll_id | string }}"
+        enroll_pass: "{{ ca_enroll_pw | string }}"
+
+    - name: Enroll bootstrap admin
+      shell: |
+        POD_NAME={{ ca_pod_name.stdout }}
+        CERT_PATH={{ tls_cert_path.stdout }}
+        ENROLL_USER={{ enroll_user }}
+        ENROLL_PASS={{ enroll_pass }}
+        kubectl exec $POD_NAME -n {{ target_namespace }} -- bash -c "
+          export FABRIC_CA_CLIENT_HOME=/tmp/ca-admin
+          rm -rf /tmp/ca-admin 2>/dev/null || true
+          mkdir -p /tmp/ca-admin
+          cp '${CERT_PATH}' /tmp/ca-admin/tls-ca-cert.pem
+          export FABRIC_CA_CLIENT_TLS_CERTFILES=/tmp/ca-admin/tls-ca-cert.pem
+          fabric-ca-client enroll \
+            -u https://${ENROLL_USER}:${ENROLL_PASS}@127.0.0.1:7054 \
+            --tls.certfiles /tmp/ca-admin/tls-ca-cert.pem \
+            -M /tmp/ca-admin/msp
+        "
+      register: enroll_result
+      failed_when: false
+
+    - name: Check enrollment success
+      assert:
+        that:
+          - enroll_result.rc == 0
+        fail_msg: "Failed to enroll bootstrap admin for {{ ca_name }}"
+      retries: 3
+      delay: 5
+
+    - name: Set registration credentials
+      set_fact:
+        reg_user: "{{ user | string }}"
+        reg_pass: "{{ password | string }}"
+        reg_type: "{{ user_type | string }}"
+
+    - name: Register identity
+      shell: |
+        POD_NAME={{ ca_pod_name.stdout }}
+        REG_USER={{ reg_user }}
+        REG_PASS={{ reg_pass }}
+        REG_TYPE={{ reg_type }}
+        kubectl exec $POD_NAME -n {{ target_namespace }} -- bash -c "
+          export FABRIC_CA_CLIENT_HOME=/tmp/ca-admin
+          export FABRIC_CA_CLIENT_TLS_CERTFILES=/tmp/ca-admin/tls-ca-cert.pem
+          fabric-ca-client register \
+            --id.name='${REG_USER}' \
+            --id.secret='${REG_PASS}' \
+            --id.type='${REG_TYPE}' \
+            --id.attrs 'hf.Registrar.Roles=client,hf.Registrar.Attributes=*,hf.Revoker=true,hf.GenCRL=true,admin=true:ecert,abac.init=true:ecert'
+        "
+      register: register_result
+      failed_when: false
+
+    - name: Check registration result
+      assert:
+        that:
+          - register_result.rc == 0 or "already registered" in register_result.stdout or "already exists" in register_result.stdout
+        fail_msg: "Failed to register {{ user_type }} identity {{ user }} with {{ ca_name }}"
+      retries: 3
+      delay: 5
+
+    - name: Cleanup temporary files
+      shell: |
+        POD_NAME={{ ca_pod_name.stdout }}
+        kubectl exec $POD_NAME -n {{ target_namespace }} -- bash -c "rm -rf /tmp/ca-admin 2>/dev/null || true"
+      ignore_errors: true
+
+    - name: Display registration completion
+      debug:
+        msg: "✓ {{ user_type }} identity '{{ user }}' registered successfully with {{ ca_name }}"
+

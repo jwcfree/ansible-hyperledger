@@ -1,0 +1,6 @@
+---
+# Pre-flight check defaults
+preflight_check_ntp: true
+preflight_check_kubectl: true
+preflight_check_storage_class: true
+

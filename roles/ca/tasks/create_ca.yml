@@ -1,0 +1,190 @@
+---
+- name: Create CA {{ ca_instance.name }}
+  block:
+    - name: Check if CA {{ ca_instance.name }} exists
+      kubernetes.core.k8s_info:
+        api_version: hlf.kungfusoftware.es/v1alpha1
+        kind: FabricCA
+        name: "{{ ca_instance.name }}"
+        namespace: "{{ k8s_namespace }}"
+      register: ca_existing_check
+      failed_when: false
+      changed_when: false
+
+    - name: Get CA status if exists
+      set_fact:
+        ca_status: "{{ ca_existing_check.resources[0].status.status | default('Unknown') }}"
+      when: ca_existing_check.resources | length > 0
+
+    - name: Display existing CA status
+      debug:
+        msg: "CA {{ ca_instance.name }} already exists with status: {{ ca_status | default('Unknown') }}"
+      when: ca_existing_check.resources | length > 0
+
+    - name: Clean up existing CA {{ ca_instance.name }} if failed or exists
+      kubernetes.core.k8s:
+        state: absent
+        kind: FabricCA
+        name: "{{ ca_instance.name }}"
+        namespace: "{{ k8s_namespace }}"
+        wait: false
+      ignore_errors: true
+      when: ca_existing_check.resources | length > 0
+
+    - name: Wait for cleanup
+      pause:
+        seconds: 20
+      when: ca_existing_check.resources | length > 0
+
+    - name: Create CA {{ ca_instance.name }}
+      shell: |
+        kubectl hlf ca create \
+          --image={{ ca_image }} \
+          --version={{ ca_version }} \
+          --storage-class={{ ca_storage_class }} \
+          --capacity={{ ca_capacity }} \
+          --name={{ ca_instance.name }} \
+          --enroll-id={{ ca_enroll_id }} \
+          --enroll-pw={{ ca_enroll_pw }} \
+          {% for host in ca_instance.hosts %}--hosts={{ host }} {% endfor %} \
+          --istio-port={{ ca_instance.istio_port }}
+      register: ca_create_result
+      failed_when: false
+
+    - name: Display CA creation output
+      debug:
+        msg: |
+          CA creation command output:
+          stdout: {{ ca_create_result.stdout | default('(empty)') }}
+          stderr: {{ ca_create_result.stderr | default('(empty)') }}
+          rc: {{ ca_create_result.rc | default('(unknown)') }}
+      when: ca_create_result is defined
+
+    - name: Check CA creation result
+      assert:
+        that:
+          - ca_create_result.rc == 0 or "already exists" in (ca_create_result.stdout | default("")) or "already exists" in (ca_create_result.stderr | default(""))
+        fail_msg: |
+          Failed to create CA {{ ca_instance.name }}.
+          Command output:
+          stdout: {{ ca_create_result.stdout | default('(empty)') }}
+          stderr: {{ ca_create_result.stderr | default('(empty)') }}
+          Return code: {{ ca_create_result.rc | default('(unknown)') }}
+          
+          If CA already exists, it will be cleaned up and recreated on next run.
+      when: ca_create_result is defined
+
+    - name: Wait for CA resource to be registered
+      kubernetes.core.k8s_info:
+        api_version: hlf.kungfusoftware.es/v1alpha1
+        kind: FabricCA
+        name: "{{ ca_instance.name }}"
+        namespace: "{{ k8s_namespace }}"
+      register: ca_resource
+      until: ca_resource.resources | length > 0
+      retries: 15
+      delay: 2
+
+    - name: Wait for PVC to be created
+      kubernetes.core.k8s_info:
+        kind: PersistentVolumeClaim
+        name: "{{ ca_instance.name }}"
+        namespace: "{{ k8s_namespace }}"
+      register: ca_pvc
+      until: 
+        - ca_pvc.resources | length > 0
+        - ca_pvc.resources[0].status.phase == "Bound"
+      retries: "{{ ((ca_pvc_wait_timeout | default(90) | int) / 3) | int }}"
+      delay: 3
+
+    - name: Wait for CA pod to be ready
+      kubernetes.core.k8s_info:
+        kind: Pod
+        namespace: "{{ k8s_namespace }}"
+        label_selectors:
+          - "app=hlf-ca"
+          - "release={{ ca_instance.name }}"
+      register: ca_pods
+      until: 
+        - ca_pods.resources | length > 0
+        - ca_pods.resources | selectattr('status.phase', 'equalto', 'Running') | list | length > 0
+        - ca_pods.resources[0].status.containerStatuses[0].ready | default(false) | bool
+      retries: "{{ ((ca_wait_timeout | default(120) | int) / 5) | int }}"
+      delay: 5
+
+    - name: Wait for CA initialization
+      pause:
+        seconds: "{{ ca_init_wait_timeout | default(60) }}"
+
+    - name: Verify CA pod is running
+      kubernetes.core.k8s_info:
+        kind: Pod
+        namespace: "{{ k8s_namespace }}"
+        label_selectors:
+          - "app=hlf-ca"
+          - "release={{ ca_instance.name }}"
+      register: ca_pod_status
+      until: 
+        - ca_pod_status.resources | length > 0
+        - ca_pod_status.resources[0].status.phase == "Running"
+        - ca_pod_status.resources[0].status.containerStatuses[0].ready | default(false) | bool
+      retries: 20
+      delay: 5
+
+    - name: Verify CA is listening (optional check)
+      shell: |
+        POD_NAME=$(kubectl get pod -l app=hlf-ca,release={{ ca_instance.name }} -n {{ k8s_namespace }} -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || echo "")
+        if [ -n "$POD_NAME" ]; then
+          kubectl logs $POD_NAME -n {{ k8s_namespace }} --tail=50 2>/dev/null | grep -qi "listening\|started\|ready" && echo "OK" || echo "NOT_READY"
+        else
+          echo "POD_NOT_FOUND"
+        fi
+      register: ca_listening
+      retries: 5
+      delay: 5
+      until: ca_listening.stdout == "OK" or ca_listening.stdout == "POD_NOT_FOUND"
+      failed_when: false
+      changed_when: false
+      ignore_errors: true
+
+    - name: Extract external and internal hostnames for {{ ca_instance.name }}
+      set_fact:
+        ca_external_host: "{{ ca_instance.hosts | select('search', 'localho.st') | list | first }}"
+        ca_internal_host: "{{ ca_instance.hosts | select('search', 'cluster.local') | list | first }}"
+
+    - name: Create VirtualService for {{ ca_instance.name }}
+      kubernetes.core.k8s:
+        state: present
+        kind: VirtualService
+        name: "{{ ca_instance.name }}-vs"
+        namespace: "{{ k8s_namespace }}"
+        definition:
+          apiVersion: networking.istio.io/v1beta1
+          kind: VirtualService
+          metadata:
+            name: "{{ ca_instance.name }}-vs"
+            namespace: "{{ k8s_namespace }}"
+          spec:
+            hosts:
+            - "{{ ca_external_host }}"
+            gateways:
+            - fabric-gateway
+            tls:
+            - match:
+              - port: 443
+                sniHosts:
+                - "{{ ca_external_host }}"
+              route:
+              - destination:
+                  host: "{{ ca_internal_host }}"
+                  port:
+                    number: 7054
+
+    - name: Wait for CA to stabilize
+      pause:
+        seconds: 15
+
+    - name: Display CA creation completion
+      debug:
+        msg: "✓ CA {{ ca_instance.name }} created and running"
+

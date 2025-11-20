@@ -1,0 +1,60 @@
+---
+- name: Install HLF Operator
+  block:
+    - name: Display HLF Operator installation phase
+      debug:
+        msg: "Installing HLF Operator..."
+
+    - name: Add Helm repository
+      kubernetes.core.helm_repository:
+        repo_name: "{{ hlf_operator_helm_repo_name }}"
+        repo_url: "{{ hlf_operator_helm_repo }}"
+        repo_state: present
+        force_update: true
+
+    - name: Install HLF Operator via Helm
+      kubernetes.core.helm:
+        release_name: hlf-operator
+        chart_ref: "{{ hlf_operator_helm_repo_name }}/hlf-operator"
+        release_namespace: "{{ hlf_operator_namespace }}"
+        create_namespace: false
+        chart_version: "{{ hlf_operator_version }}"
+        release_state: present
+
+    - name: Wait for Helm to process installation
+      pause:
+        seconds: 10
+
+    - name: Wait for HLF Operator pod to be created
+      kubernetes.core.k8s_info:
+        kind: Pod
+        namespace: "{{ hlf_operator_namespace }}"
+        label_selectors:
+          - "app.kubernetes.io/name=hlf-operator"
+      register: operator_pods
+      until: operator_pods.resources | length > 0
+      retries: 60
+      delay: 2
+
+    - name: Calculate HLF Operator retry count
+      set_fact:
+        hlf_operator_retry_count: "{{ ((hlf_operator_wait_timeout | default(180) | int) / 5) | int }}"
+
+    - name: Wait for HLF Operator to be ready
+      kubernetes.core.k8s_info:
+        kind: Pod
+        namespace: "{{ hlf_operator_namespace }}"
+        label_selectors:
+          - "app.kubernetes.io/name=hlf-operator"
+      register: operator_pods_ready
+      until: 
+        - operator_pods_ready.resources | length > 0
+        - operator_pods_ready.resources | selectattr('status.phase', 'equalto', 'Running') | list | length > 0
+        - operator_pods_ready.resources[0].status.containerStatuses[0].ready | default(false) | bool
+      retries: "{{ hlf_operator_retry_count }}"
+      delay: 5
+
+    - name: Display HLF Operator installation completion
+      debug:
+        msg: "✓ HLF Operator installed and ready"
+

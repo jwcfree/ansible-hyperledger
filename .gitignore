@@ -1,0 +1,38 @@
+# Ansible
+*.retry
+.ansible/
+ansible_facts/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+env/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Temporary files
+*.log
+*.tmp
+/tmp/
+coredns-backup.yaml
+istio-*/
+
+# Secrets (if any)
+secrets/
+*.key
+*.pem
+!*.example
+

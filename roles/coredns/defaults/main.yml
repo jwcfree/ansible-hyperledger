@@ -1,0 +1,5 @@
+---
+# CoreDNS defaults
+coredns_backup_file: "coredns-backup.yaml"
+coredns_restart_timeout: 60
+

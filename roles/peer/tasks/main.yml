@@ -1,0 +1,28 @@
+---
+- name: Register peer identities and create peers
+  block:
+    - name: Display peer creation phase
+      debug:
+        msg: "Creating Peers..."
+
+    - name: Register peer identity
+      include_tasks: register_identity.yml
+      vars:
+        ca_name: "{{ peer_instance.ca_name }}"
+        user: "{{ peer_instance.enroll_id }}"
+        password: "{{ peer_instance.enroll_pw }}"
+        user_type: "peer"
+        mspid: "{{ peer_instance.mspid }}"
+        ca_enroll_id: "{{ ca_enroll_id }}"
+        ca_enroll_pw: "{{ ca_enroll_pw }}"
+        target_namespace: "{{ k8s_namespace | default('default') | string }}"
+      loop: "{{ peer_instances }}"
+      loop_control:
+        loop_var: peer_instance
+
+    - name: Create peer instances
+      include_tasks: create_peer.yml
+      loop: "{{ peer_instances }}"
+      loop_control:
+        loop_var: peer_instance
+

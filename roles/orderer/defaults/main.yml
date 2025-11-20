@@ -1,0 +1,19 @@
+---
+# Orderer defaults
+orderer_image: "hyperledger/fabric-orderer"
+orderer_version: "2.5.10"
+orderer_storage_class: "local-path"
+orderer_capacity: "2Gi"
+orderer_wait_timeout: 120
+ca_enroll_id: "enroll"
+ca_enroll_pw: "enrollpw"
+
+# Orderer instances
+orderer_instances:
+  - name: "ord-node1"
+    ca_name: "ord-ca"
+    ca_namespace: "default"
+    enroll_id: "orderer"
+    enroll_pw: "ordererpw"
+    mspid: "OrdererMSP"
+

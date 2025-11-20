@@ -1,0 +1,51 @@
+---
+- name: Create peer {{ peer_instance.name }}
+  block:
+    - name: Create peer {{ peer_instance.name }}
+      shell: |
+        kubectl hlf peer create \
+          --statedb={{ peer_statedb }} \
+          --image={{ peer_image }} \
+          --version={{ peer_version }} \
+          --storage-class={{ peer_storage_class }} \
+          --enroll-id={{ peer_instance.enroll_id }} \
+          --mspid={{ peer_instance.mspid }} \
+          --enroll-pw={{ peer_instance.enroll_pw }} \
+          --capacity={{ peer_capacity }} \
+          --name={{ peer_instance.name }} \
+          --ca-name={{ peer_instance.ca_name }}.{{ peer_instance.ca_namespace }}
+      register: peer_create_result
+
+    - name: Wait for peer to be ready
+      kubernetes.core.k8s_info:
+        api_version: hlf.kungfusoftware.es/v1alpha1
+        kind: FabricPeer
+        name: "{{ peer_instance.name }}"
+        namespace: "{{ k8s_namespace }}"
+      register: peer_resource
+      until: 
+        - peer_resource.resources | length > 0
+        - peer_resource.resources[0].status.status == "Running" or peer_resource.resources[0].status.phase == "Running"
+      retries: "{{ ((peer_wait_timeout | default(120) | int) / 5) | int }}"
+      delay: 5
+      ignore_errors: true
+
+    - name: Wait for peer pod to be ready
+      kubernetes.core.k8s_info:
+        kind: Pod
+        namespace: "{{ k8s_namespace }}"
+        label_selectors:
+          - "app=hlf-peer"
+          - "release={{ peer_instance.name }}"
+      register: peer_pods
+      until: 
+        - peer_pods.resources | length > 0
+        - peer_pods.resources | selectattr('status.phase', 'equalto', 'Running') | list | length > 0
+        - peer_pods.resources[0].status.containerStatuses[0].ready | default(false) | bool
+      retries: "{{ ((peer_wait_timeout | default(120) | int) / 5) | int }}"
+      delay: 5
+
+    - name: Display peer creation completion
+      debug:
+        msg: "✓ Peer {{ peer_instance.name }} created and running"
+
