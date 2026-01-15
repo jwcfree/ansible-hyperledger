@@ -13,8 +13,6 @@
         password: "{{ peer_instance.enroll_pw }}"
         user_type: "peer"
         mspid: "{{ peer_instance.mspid }}"
-        ca_enroll_id: "{{ ca_enroll_id }}"
-        ca_enroll_pw: "{{ ca_enroll_pw }}"
         target_namespace: "{{ k8s_namespace | default('default') | string }}"
       loop: "{{ peer_instances }}"
       loop_control:
