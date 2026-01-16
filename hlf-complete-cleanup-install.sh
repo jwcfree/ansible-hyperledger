@@ -1880,7 +1880,7 @@ kubectl hlf ordnode create \
   --ca-name=ord-ca.default
 
 # Wait for Orderer Node
-if ! wait_for_hlf_component "fabricorderernodes" "ord-node1" "Orderer Node" "app=hlf-orderer,release=ord-node1"; then
+if ! wait_for_hlf_component "fabricorderernodes" "ord-node1" "Orderer Node" "app=hlf-ordnode,release=ord-node1"; then
     echo "❌ Failed to create Orderer Node"
     exit 1
 fi

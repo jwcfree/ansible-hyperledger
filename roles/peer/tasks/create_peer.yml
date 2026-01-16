@@ -13,39 +13,252 @@
           --enroll-pw={{ peer_instance.enroll_pw }} \
           --capacity={{ peer_capacity }} \
           --name={{ peer_instance.name }} \
-          --ca-name={{ peer_instance.ca_name }}.{{ peer_instance.ca_namespace }}
+          --ca-name={{ peer_instance.ca_name }}.{{ peer_instance.ca_namespace }} \
+          --ca-port={{ peer_instance.ca_port | default(7054) }}
       register: peer_create_result
+      failed_when: false
+      changed_when: peer_create_result.rc == 0
 
-    - name: Wait for peer to be ready
+    - name: Check if peer already exists
+      set_fact:
+        peer_already_exists: "{{ peer_create_result.rc != 0 and ('already exists' in (peer_create_result.stderr | default('')) | lower or 'already exists' in (peer_create_result.stdout | default('')) | lower) }}"
+
+    - name: Display peer creation status
+      debug:
+        msg: "Peer {{ peer_instance.name }} already exists, skipping creation"
+      when: peer_already_exists | default(false)
+
+    - name: Fail if peer creation failed for other reasons
+      fail:
+        msg: "Failed to create peer {{ peer_instance.name }}. Error: {{ peer_create_result.stderr | default(peer_create_result.stdout | default('Unknown error')) }}"
+      when: 
+        - peer_create_result.rc != 0
+        - not (peer_already_exists | default(false))
+
+    - name: Wait for peer resource to exist
       kubernetes.core.k8s_info:
         api_version: hlf.kungfusoftware.es/v1alpha1
         kind: FabricPeer
         name: "{{ peer_instance.name }}"
         namespace: "{{ k8s_namespace }}"
       register: peer_resource
-      until: 
-        - peer_resource.resources | length > 0
-        - peer_resource.resources[0].status.status == "Running" or peer_resource.resources[0].status.phase == "Running"
+      until: peer_resource.resources | length > 0
       retries: "{{ ((peer_wait_timeout | default(120) | int) / 5) | int }}"
       delay: 5
       ignore_errors: true
 
-    - name: Wait for peer pod to be ready
+    - name: Check peer status (optional, may not be set by operator)
       kubernetes.core.k8s_info:
-        kind: Pod
+        api_version: hlf.kungfusoftware.es/v1alpha1
+        kind: FabricPeer
+        name: "{{ peer_instance.name }}"
         namespace: "{{ k8s_namespace }}"
-        label_selectors:
-          - "app=hlf-peer"
-          - "release={{ peer_instance.name }}"
-      register: peer_pods
-      until: 
-        - peer_pods.resources | length > 0
-        - peer_pods.resources | selectattr('status.phase', 'equalto', 'Running') | list | length > 0
-        - peer_pods.resources[0].status.containerStatuses[0].ready | default(false) | bool
-      retries: "{{ ((peer_wait_timeout | default(120) | int) / 5) | int }}"
-      delay: 5
+      register: peer_resource_status
+      when: peer_resource.resources | length > 0
+      failed_when: false
+      changed_when: false
+
+    - name: Check if peer CRD is in failed state
+      set_fact:
+        peer_crd_failed: "{{ (peer_resource_status.resources[0].status.status | default('')) == 'Failed' or (peer_resource_status.resources[0].status.status | default('')) == 'failed' }}"
+      when: 
+        - peer_resource_status.resources | default([]) | length > 0
+        - peer_resource_status.resources[0].status is defined
+
+    - name: Display peer CRD failed status
+      debug:
+        msg: |
+          ⚠️  WARNING: FabricPeer {{ peer_instance.name }} is in FAILED state!
+          
+          This usually indicates that the operator encountered an error while creating the peer.
+          Common causes:
+          1. Enrollment failure - check if CA is accessible and identity is registered
+          2. Resource constraints - check if there are enough resources (CPU, memory, storage)
+          3. Network issues - check if CA service is reachable
+          4. Certificate issues - check TLS certificates
+          
+          Check operator logs: kubectl logs -n <operator-namespace> -l app=hlf-operator --tail=100
+          Check FabricPeer details: kubectl get fabricpeer {{ peer_instance.name }} -n {{ k8s_namespace }} -o yaml
+          Check events: kubectl get events -n {{ k8s_namespace }} --field-selector involvedObject.name={{ peer_instance.name }} --sort-by='.lastTimestamp'
+      when: peer_crd_failed | default(false)
+
+    - name: Display FabricPeer CRD status before waiting for pod
+      debug:
+        msg: |
+          FabricPeer {{ peer_instance.name }} status before waiting for pod:
+          Status: {{ peer_resource_status.resources[0].status.status | default('not set') if (peer_resource_status.resources | default([]) | length > 0 and peer_resource_status.resources[0].status is defined) else 'unknown' }}
+          Message: {{ peer_resource_status.resources[0].status.message | default('no message') if (peer_resource_status.resources | default([]) | length > 0 and peer_resource_status.resources[0].status is defined) else 'unknown' }}
+          Full status: {{ peer_resource_status.resources[0].status | default({}) | to_nice_yaml if (peer_resource_status.resources | default([]) | length > 0) else 'CRD not found' }}
+      when: peer_resource.resources | length > 0
+
+    - name: Check CA Service and ports
+      shell: |
+        echo "=== CA Service ==="
+        kubectl get svc {{ peer_instance.ca_name }} -n {{ k8s_namespace }} -o yaml 2>/dev/null || echo "Service not found"
+        echo ""
+        echo "=== CA Pod ports ==="
+        kubectl get pod -n {{ k8s_namespace }} -l app=hlf-ca,release={{ peer_instance.ca_name }} -o jsonpath='{.items[0].spec.containers[0].ports[*].containerPort}' 2>/dev/null || echo "Pod not found"
+        echo ""
+        echo "=== Istio VirtualService ==="
+        kubectl get virtualservice {{ peer_instance.ca_name }} -n {{ k8s_namespace }} -o yaml 2>/dev/null || echo "VirtualService not found"
+      register: ca_service_check
+      failed_when: false
+      changed_when: false
+      when: 
+        - peer_resource_status.resources[0].status.status | default('') == 'FAILED'
+        - "'443' in (peer_resource_status.resources[0].status.message | default(''))"
+
+    - name: Display CA Service information
+      debug:
+        msg: "{{ ca_service_check.stdout }}"
+      when: ca_service_check.stdout is defined
+
+    - name: Check for any peer pods before waiting
+      shell: |
+        kubectl get pods -n {{ k8s_namespace }} -o jsonpath='{.items[*].metadata.name}' 2>/dev/null | tr ' ' '\n' | grep -E '{{ peer_instance.name }}' || echo ""
+      register: existing_peer_pods_check
+      failed_when: false
+      changed_when: false
+      when: peer_resource.resources | length > 0
+
+    - name: Display existing peer pods
+      debug:
+        msg: |
+          Existing pods matching '{{ peer_instance.name }}': {{ existing_peer_pods_check.stdout if existing_peer_pods_check.stdout else 'none found' }}
+      when: 
+        - peer_resource.resources | length > 0
+        - existing_peer_pods_check.stdout is defined
+
+    - name: Wait a bit for operator to start creating pod
+      pause:
+        seconds: 10
+      when: 
+        - peer_resource.resources | length > 0
+        - not (peer_crd_failed | default(false))
+
+    - name: Wait for peer pod to be ready
+      block:
+        - name: Wait for peer pod
+          kubernetes.core.k8s_info:
+            kind: Pod
+            namespace: "{{ k8s_namespace }}"
+            label_selectors:
+              - "app=hlf-peer"
+              - "release={{ peer_instance.name }}"
+          register: peer_pods_result
+          until: 
+            - peer_pods_result.resources | default([]) | length > 0
+            - peer_pods_result.resources | selectattr('status.phase', 'equalto', 'Running') | list | length > 0
+            - (peer_pods_result.resources[0].status.containerStatuses | default([]) | length > 0) and (peer_pods_result.resources[0].status.containerStatuses[0].ready | default(false) | bool)
+          retries: "{{ ((peer_wait_timeout | default(120) | int) / 5) | int }}"
+          delay: 5
+      rescue:
+        - name: Check for peer pods (debug)
+          kubernetes.core.k8s_info:
+            kind: Pod
+            namespace: "{{ k8s_namespace }}"
+            label_selectors:
+              - "app=hlf-peer"
+          register: all_peer_pods
+          failed_when: false
+          changed_when: false
+
+        - name: Try searching pod by name pattern using kubectl
+          shell: |
+            kubectl get pods -n {{ k8s_namespace }} -o jsonpath='{.items[*].metadata.name}' 2>/dev/null | tr ' ' '\n' | grep -E '{{ peer_instance.name }}' || echo ""
+          register: peer_pods_by_name_kubectl
+          failed_when: false
+          changed_when: false
+
+        - name: Try searching pod by name pattern
+          kubernetes.core.k8s_info:
+            kind: Pod
+            namespace: "{{ k8s_namespace }}"
+          register: all_pods_in_namespace
+          failed_when: false
+          changed_when: false
+
+        - name: Display pods found by kubectl
+          debug:
+            msg: |
+              Pods found by kubectl matching '{{ peer_instance.name }}': {{ peer_pods_by_name_kubectl.stdout if peer_pods_by_name_kubectl.stdout else 'none' }}
+
+        - name: Get FabricPeer resource status for diagnostics
+          kubernetes.core.k8s_info:
+            api_version: hlf.kungfusoftware.es/v1alpha1
+            kind: FabricPeer
+            name: "{{ peer_instance.name }}"
+            namespace: "{{ k8s_namespace }}"
+          register: peer_cr_status
+          failed_when: false
+          changed_when: false
+
+        - name: Extract peer CRD status information
+          set_fact:
+            peer_crd_status: "{{ peer_cr_status.resources[0].status.status | default('unknown') }}"
+            peer_crd_message: "{{ peer_cr_status.resources[0].status.message | default('No message') }}"
+            peer_crd_conditions: "{{ peer_cr_status.resources[0].status.conditions | default([]) }}"
+          when: 
+            - peer_cr_status.resources | default([]) | length > 0
+            - peer_cr_status.resources[0].status is defined
+
+        - name: Display diagnostic information
+          debug:
+            msg: |
+              Peer pod for {{ peer_instance.name }} was not found.
+              
+              Searched for pods with labels:
+                - app=hlf-peer
+                - release={{ peer_instance.name }}
+              
+              Found {{ all_peer_pods.resources | default([]) | length }} peer pods in total: {{ all_peer_pods.resources | default([]) | map(attribute='metadata.name') | list | default([]) }}
+              
+              Pods found by kubectl matching '{{ peer_instance.name }}': {{ peer_pods_by_name_kubectl.stdout if peer_pods_by_name_kubectl.stdout else 'none' }}
+              
+              All pods in namespace: {{ all_pods_in_namespace.resources | default([]) | map(attribute='metadata.name') | list | default([]) }}
+              
+              Pods matching '{{ peer_instance.name }}': {{ all_pods_in_namespace.resources | default([]) | selectattr('metadata.name', 'match', '.*' + peer_instance.name + '.*') | map(attribute='metadata.name') | list | default([]) }}
+              
+              FabricPeer CRD Status: {{ peer_crd_status | default('unknown') }}
+              FabricPeer CRD Message: {{ peer_crd_message | default('No message') }}
+              
+              Check operator namespace: kubectl get pods -A | grep hlf-operator
+              Check operator logs: kubectl logs -n $(kubectl get pods -A | grep hlf-operator | awk '{print $1}' | head -n1) -l app=hlf-operator --tail=100
+
+        - name: Display FabricPeer resource conditions
+          debug:
+            msg: |
+              FabricPeer Conditions:
+              {{ peer_crd_conditions | default([]) | to_nice_yaml }}
+          when: peer_crd_conditions | default([]) | length > 0
+
+        - name: Fail with diagnostic information
+          fail:
+            msg: |
+              Peer pod for {{ peer_instance.name }} was not found after {{ ((peer_wait_timeout | default(120) | int) / 5) | int }} retries.
+              
+              FabricPeer CRD Status: {{ peer_crd_status | default('unknown') }}
+              {% if peer_crd_status | default('') == 'Failed' or peer_crd_status | default('') == 'failed' %}
+              ⚠️  The FabricPeer resource is in FAILED state. This indicates the operator encountered an error.
+              {% endif %}
+              
+              This may indicate:
+              1. The operator has not created the pod yet (check operator logs)
+              2. The pod is being created but enrollment is failing
+              3. The pod labels are different than expected
+              4. The operator failed to create the peer (check CRD status)
+              
+              Diagnostic commands:
+              - Check operator logs: kubectl logs -n <operator-namespace> -l app=hlf-operator --tail=100
+              - Check FabricPeer resource: kubectl get fabricpeer {{ peer_instance.name }} -n {{ k8s_namespace }} -o yaml
+              - Check events: kubectl get events -n {{ k8s_namespace }} --field-selector involvedObject.name={{ peer_instance.name }} --sort-by='.lastTimestamp'
+              - Check CA pod: kubectl get pods -l app=hlf-ca,release={{ peer_instance.ca_name }} -n {{ k8s_namespace }}
+              - Check CA logs: kubectl logs -l app=hlf-ca,release={{ peer_instance.ca_name }} -n {{ k8s_namespace }} --tail=50
 
     - name: Display peer creation completion
       debug:
-        msg: "✓ Peer {{ peer_instance.name }} created and running"
+        msg: "✓ Peer {{ peer_instance.name }} is ready and running"
+      when: 
+        - peer_pods_result is defined
+        - peer_pods_result.resources | default([]) | length > 0
 

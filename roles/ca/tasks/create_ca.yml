@@ -33,7 +33,7 @@
 
     - name: Wait for cleanup
       pause:
-        seconds: 20
+        seconds: 60
       when: ca_existing_check.resources | length > 0
 
     - name: Create CA {{ ca_instance.name }}

@@ -2,18 +2,59 @@
 - name: Register {{ user_type }} identity {{ user }} with {{ ca_name }}
   block:
 
-    - name: Get CA pod name
+    - name: Get all pod names for debugging
       shell: |
-        kubectl get pod -l app=hlf-ca,release={{ ca_name }} -n {{ target_namespace }} -o jsonpath='{.items[0].metadata.name}'
-      register: ca_pod_name
-      until: ca_pod_name.stdout != ""
+        kubectl get pods -n {{ target_namespace }} -o jsonpath='{.items[*].metadata.name}' 2>/dev/null || echo ""
+      register: all_pod_names
+      failed_when: false
+      changed_when: false
+
+    - name: Display all pod names for debugging
+      debug:
+        msg: |
+          All pods in namespace {{ target_namespace }}:
+          {{ all_pod_names.stdout }}
+          
+          Looking for CA pod: {{ ca_name }}
+
+    - name: Get CA pod name by pattern
+      shell: |
+        kubectl get pods -n {{ target_namespace }} -o jsonpath='{.items[*].metadata.name}' 2>/dev/null | tr ' ' '\n' | grep -E '^{{ ca_name }}-[a-z0-9]+-[a-z0-9]+$' | head -n1 || echo ""
+      register: ca_pod_name_result
+      failed_when: false
+      changed_when: false
+
+    - name: Display search result
+      debug:
+        msg: |
+          Search result for pattern '^{{ ca_name }}-[a-z0-9]+-[a-z0-9]+$': {{ ca_pod_name_result.stdout }}
+          Command used: kubectl get pods -n {{ target_namespace }} -o jsonpath='{.items[*].metadata.name}' | tr ' ' '\n' | grep -E '^{{ ca_name }}-[a-z0-9]+-[a-z0-9]+$'
+
+    - name: Set CA pod name
+      set_fact:
+        ca_pod_name: "{{ ca_pod_name_result.stdout }}"
+
+    - name: Verify CA pod name was found
+      assert:
+        that:
+          - ca_pod_name is defined
+          - ca_pod_name != ""
+        fail_msg: |
+          Could not find CA pod for {{ ca_name }} in namespace {{ target_namespace }}.
+          
+          Searched for pods matching pattern: {{ ca_name }}-[hash]-[podhash]
+          
+          Please check:
+          - Is CA pod running? kubectl get pods -n {{ target_namespace }} | grep {{ ca_name }}
+          - Check FabricCA CRD: kubectl get fabricca {{ ca_name }} -n {{ target_namespace }} -o yaml
+          - List all pods: kubectl get pods -n {{ target_namespace }}
       retries: 10
       delay: 3
 
     - name: Verify CA pod is running
       kubernetes.core.k8s_info:
         kind: Pod
-        name: "{{ ca_pod_name.stdout }}"
+        name: "{{ ca_pod_name }}"
         namespace: "{{ target_namespace }}"
       register: ca_pod
       until: ca_pod.resources[0].status.phase == "Running"
@@ -22,7 +63,7 @@
 
     - name: Find TLS certificate path
       shell: |
-        POD_NAME={{ ca_pod_name.stdout }}
+        POD_NAME={{ ca_pod_name }}
         for cert_path in \
           "/var/hyperledger/tls/secret/tls.crt" \
           "/var/hyperledger/fabric-ca/msp-tls-secret/tls.crt" \
@@ -47,7 +88,7 @@
 
     - name: Enroll bootstrap admin
       shell: |
-        POD_NAME={{ ca_pod_name.stdout }}
+        POD_NAME={{ ca_pod_name }}
         CERT_PATH={{ tls_cert_path.stdout }}
         ENROLL_USER={{ enroll_user }}
         ENROLL_PASS={{ enroll_pass }}
@@ -81,7 +122,7 @@
 
     - name: Register identity
       shell: |
-        POD_NAME={{ ca_pod_name.stdout }}
+        POD_NAME={{ ca_pod_name }}
         REG_USER={{ reg_user }}
         REG_PASS={{ reg_pass }}
         REG_TYPE={{ reg_type }}
@@ -93,21 +134,36 @@
             --id.secret='${REG_PASS}' \
             --id.type='${REG_TYPE}' \
             --id.attrs 'hf.Registrar.Roles=client,hf.Registrar.Attributes=*,hf.Revoker=true,hf.GenCRL=true,admin=true:ecert,abac.init=true:ecert'
-        "
+        " 2>&1
       register: register_result
       failed_when: false
+      changed_when: false
+
+    - name: Combine stdout and stderr for checking
+      set_fact:
+        register_output: "{{ (register_result.stdout | default('')) + (register_result.stderr | default('')) }}"
+        register_output_lower: "{{ ((register_result.stdout | default('')) + (register_result.stderr | default(''))) | lower }}"
+
+    - name: Display registration result for debugging
+      debug:
+        msg: "Registration result - RC: {{ register_result.rc }}, Combined output: {{ register_output }}"
+      when: register_result.rc != 0
 
     - name: Check registration result
       assert:
         that:
-          - register_result.rc == 0 or "already registered" in register_result.stdout or "already exists" in register_result.stdout
-        fail_msg: "Failed to register {{ user_type }} identity {{ user }} with {{ ca_name }}"
+          - register_result.rc == 0 or 
+            "already registered" in register_output_lower or 
+            "already exists" in register_output_lower or
+            "is already registered" in register_output_lower or
+            "duplicate" in register_output_lower
+        fail_msg: "Failed to register {{ user_type }} identity {{ user }} with {{ ca_name }}. RC: {{ register_result.rc }}, Output: {{ register_output }}"
       retries: 3
       delay: 5
 
     - name: Cleanup temporary files
       shell: |
-        POD_NAME={{ ca_pod_name.stdout }}
+        POD_NAME={{ ca_pod_name }}
         kubectl exec $POD_NAME -n {{ target_namespace }} -- bash -c "rm -rf /tmp/ca-admin 2>/dev/null || true"
       ignore_errors: true
 

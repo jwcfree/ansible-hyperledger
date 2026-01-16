@@ -12,39 +12,188 @@
           --enroll-pw={{ orderer_instance.enroll_pw }} \
           --capacity={{ orderer_capacity }} \
           --name={{ orderer_instance.name }} \
-          --ca-name={{ orderer_instance.ca_name }}.{{ orderer_instance.ca_namespace }}
+          --ca-name={{ orderer_instance.ca_name }}.{{ orderer_instance.ca_namespace }} \
+          --ca-port={{ orderer_instance.ca_port | default(7054) }}
       register: orderer_create_result
+      failed_when: false
+      changed_when: orderer_create_result.rc == 0
 
-    - name: Wait for orderer to be ready
+    - name: Check if orderer already exists
+      set_fact:
+        orderer_already_exists: "{{ orderer_create_result.rc != 0 and ('already exists' in (orderer_create_result.stderr | default('')) | lower or 'already exists' in (orderer_create_result.stdout | default('')) | lower) }}"
+
+    - name: Display orderer creation status
+      debug:
+        msg: "Orderer {{ orderer_instance.name }} already exists, skipping creation"
+      when: orderer_already_exists | default(false)
+
+    - name: Fail if orderer creation failed for other reasons
+      fail:
+        msg: "Failed to create orderer {{ orderer_instance.name }}. Error: {{ orderer_create_result.stderr | default(orderer_create_result.stdout | default('Unknown error')) }}"
+      when: 
+        - orderer_create_result.rc != 0
+        - not (orderer_already_exists | default(false))
+
+    - name: Wait for orderer resource to exist
       kubernetes.core.k8s_info:
         api_version: hlf.kungfusoftware.es/v1alpha1
         kind: FabricOrdererNode
         name: "{{ orderer_instance.name }}"
         namespace: "{{ k8s_namespace }}"
       register: orderer_resource
-      until: 
-        - orderer_resource.resources | length > 0
-        - orderer_resource.resources[0].status.status == "Running" or orderer_resource.resources[0].status.phase == "Running"
+      until: orderer_resource.resources | length > 0
       retries: "{{ ((orderer_wait_timeout | default(120) | int) / 5) | int }}"
       delay: 5
       ignore_errors: true
 
-    - name: Wait for orderer pod to be ready
+    - name: Check orderer status (optional, may not be set by operator)
       kubernetes.core.k8s_info:
-        kind: Pod
+        api_version: hlf.kungfusoftware.es/v1alpha1
+        kind: FabricOrdererNode
+        name: "{{ orderer_instance.name }}"
         namespace: "{{ k8s_namespace }}"
-        label_selectors:
-          - "app=hlf-orderer"
-          - "release={{ orderer_instance.name }}"
-      register: orderer_pods
-      until: 
-        - orderer_pods.resources | length > 0
-        - orderer_pods.resources | selectattr('status.phase', 'equalto', 'Running') | list | length > 0
-        - orderer_pods.resources[0].status.containerStatuses[0].ready | default(false) | bool
-      retries: "{{ ((orderer_wait_timeout | default(120) | int) / 5) | int }}"
-      delay: 5
+      register: orderer_resource_status
+      when: orderer_resource.resources | length > 0
+      failed_when: false
+      changed_when: false
+
+    - name: Check if orderer CRD is in failed state
+      set_fact:
+        orderer_crd_failed: "{{ (orderer_resource_status.resources[0].status.status | default('')) == 'Failed' or (orderer_resource_status.resources[0].status.status | default('')) == 'failed' }}"
+      when: 
+        - orderer_resource_status.resources | default([]) | length > 0
+        - orderer_resource_status.resources[0].status is defined
+
+    - name: Display orderer CRD failed status
+      debug:
+        msg: |
+          ⚠️  WARNING: FabricOrdererNode {{ orderer_instance.name }} is in FAILED state!
+          
+          This usually indicates that the operator encountered an error while creating the orderer.
+          Common causes:
+          1. Enrollment failure - check if CA is accessible and identity is registered
+          2. Resource constraints - check if there are enough resources (CPU, memory, storage)
+          3. Network issues - check if CA service is reachable
+          4. Certificate issues - check TLS certificates
+          
+          Check operator logs: kubectl logs -n <operator-namespace> -l app=hlf-operator --tail=100
+          Check FabricOrdererNode details: kubectl get fabricorderernode {{ orderer_instance.name }} -n {{ k8s_namespace }} -o yaml
+          Check events: kubectl get events -n {{ k8s_namespace }} --field-selector involvedObject.name={{ orderer_instance.name }} --sort-by='.lastTimestamp'
+      when: orderer_crd_failed | default(false)
+
+    - name: Wait a bit for operator to start creating pod
+      pause:
+        seconds: 10
+      when: 
+        - orderer_resource.resources | length > 0
+        - not (orderer_crd_failed | default(false))
+
+    - name: Wait for orderer pod to be ready
+      block:
+        - name: Wait for orderer pod
+          kubernetes.core.k8s_info:
+            kind: Pod
+            namespace: "{{ k8s_namespace }}"
+            label_selectors:
+              - "app=hlf-ordnode"
+              - "release={{ orderer_instance.name }}"
+          register: orderer_pods_result
+          until: 
+            - orderer_pods_result.resources | default([]) | length > 0
+            - orderer_pods_result.resources | selectattr('status.phase', 'equalto', 'Running') | list | length > 0
+            - (orderer_pods_result.resources[0].status.containerStatuses | default([]) | length > 0) and (orderer_pods_result.resources[0].status.containerStatuses[0].ready | default(false) | bool)
+          retries: "{{ ((orderer_wait_timeout | default(120) | int) / 5) | int }}"
+          delay: 5
+      rescue:
+        - name: Check for orderer pods (debug)
+          kubernetes.core.k8s_info:
+            kind: Pod
+            namespace: "{{ k8s_namespace }}"
+            label_selectors:
+              - "app=hlf-ordnode"
+          register: all_orderer_pods
+          failed_when: false
+          changed_when: false
+
+        - name: Try searching pod by name pattern
+          kubernetes.core.k8s_info:
+            kind: Pod
+            namespace: "{{ k8s_namespace }}"
+          register: all_pods_in_namespace
+          failed_when: false
+          changed_when: false
+
+        - name: Get FabricOrdererNode resource status for diagnostics
+          kubernetes.core.k8s_info:
+            api_version: hlf.kungfusoftware.es/v1alpha1
+            kind: FabricOrdererNode
+            name: "{{ orderer_instance.name }}"
+            namespace: "{{ k8s_namespace }}"
+          register: orderer_cr_status
+          failed_when: false
+          changed_when: false
+
+        - name: Extract orderer CRD status information
+          set_fact:
+            orderer_crd_status: "{{ orderer_cr_status.resources[0].status.status | default('unknown') }}"
+            orderer_crd_message: "{{ orderer_cr_status.resources[0].status.message | default('No message') }}"
+            orderer_crd_conditions: "{{ orderer_cr_status.resources[0].status.conditions | default([]) }}"
+          when: 
+            - orderer_cr_status.resources | default([]) | length > 0
+            - orderer_cr_status.resources[0].status is defined
+
+        - name: Display diagnostic information
+          debug:
+            msg: |
+              Orderer pod for {{ orderer_instance.name }} was not found.
+              
+              Searched for pods with labels:
+                - app=hlf-ordnode
+                - release={{ orderer_instance.name }}
+              
+              Found {{ all_orderer_pods.resources | default([]) | length }} orderer pods in total: {{ all_orderer_pods.resources | default([]) | map(attribute='metadata.name') | list | default([]) }}
+              
+              All pods in namespace: {{ all_pods_in_namespace.resources | default([]) | map(attribute='metadata.name') | list | default([]) }}
+              
+              Pods matching '{{ orderer_instance.name }}': {{ all_pods_in_namespace.resources | default([]) | selectattr('metadata.name', 'match', '.*' + orderer_instance.name + '.*') | map(attribute='metadata.name') | list | default([]) }}
+              
+              FabricOrdererNode CRD Status: {{ orderer_crd_status | default('unknown') }}
+              FabricOrdererNode CRD Message: {{ orderer_crd_message | default('No message') }}
+
+        - name: Display FabricOrdererNode resource conditions
+          debug:
+            msg: |
+              FabricOrdererNode Conditions:
+              {{ orderer_crd_conditions | default([]) | to_nice_yaml }}
+          when: orderer_crd_conditions | default([]) | length > 0
+
+        - name: Fail with diagnostic information
+          fail:
+            msg: |
+              Orderer pod for {{ orderer_instance.name }} was not found after {{ ((orderer_wait_timeout | default(120) | int) / 5) | int }} retries.
+              
+              FabricOrdererNode CRD Status: {{ orderer_crd_status | default('unknown') }}
+              {% if orderer_crd_status | default('') == 'Failed' or orderer_crd_status | default('') == 'failed' %}
+              ⚠️  The FabricOrdererNode resource is in FAILED state. This indicates the operator encountered an error.
+              {% endif %}
+              
+              This may indicate:
+              1. The operator has not created the pod yet (check operator logs)
+              2. The pod is being created but enrollment is failing
+              3. The pod labels are different than expected
+              4. The operator failed to create the orderer (check CRD status)
+              
+              Diagnostic commands:
+              - Check operator logs: kubectl logs -n <operator-namespace> -l app=hlf-operator --tail=100
+              - Check FabricOrdererNode resource: kubectl get fabricorderernode {{ orderer_instance.name }} -n {{ k8s_namespace }} -o yaml
+              - Check events: kubectl get events -n {{ k8s_namespace }} --field-selector involvedObject.name={{ orderer_instance.name }} --sort-by='.lastTimestamp'
+              - Check CA pod: kubectl get pods -l app=hlf-ca,release={{ orderer_instance.ca_name }} -n {{ k8s_namespace }}
+              - Check CA logs: kubectl logs -l app=hlf-ca,release={{ orderer_instance.ca_name }} -n {{ k8s_namespace }} --tail=50
 
     - name: Display orderer creation completion
       debug:
-        msg: "✓ Orderer {{ orderer_instance.name }} created and running"
+        msg: "✓ Orderer {{ orderer_instance.name }} is ready and running"
+      when: 
+        - orderer_pods_result is defined
+        - orderer_pods_result.resources | default([]) | length > 0
 

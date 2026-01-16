@@ -1,0 +1,147 @@
+
+name: hlf-network
+version: 1.0.0
+client:
+  organization: "<no value>"
+organizations:
+  
+  OrdererMSP:
+    mspid: OrdererMSP
+    cryptoPath: /tmp/cryptopath
+    users: {}
+    peers: []
+    orderers:
+      - ord-node1.default
+  Org1MSP:
+    mspid: Org1MSP
+    cryptoPath: /tmp/cryptopath
+    users: {}
+    peers:
+      - org1-peer0.default
+    orderers: []
+orderers:
+  ord-node1.default:
+
+    url: grpcs://172.19.0.2:0
+
+    grpcOptions:
+      allow-insecure: false
+    tlsCACerts:
+      pem: |
+        -----BEGIN CERTIFICATE-----
+        MIICRDCCAeugAwIBAgIQPDkj2vX03w5X8U1LlKOofTAKBggqhkjOPQQDAjBtMQsw
+        CQYDVQQGEwJFUzERMA8GA1UEBxMIQWxpY2FudGUxETAPBgNVBAkTCEFsaWNhbnRl
+        MRkwFwYDVQQKExBLdW5nIEZ1IFNvZnR3YXJlMQ0wCwYDVQQLEwRUZWNoMQ4wDAYD
+        VQQDEwV0bHNjYTAeFw0yNjAxMTUxNDAwMjZaFw0zNjAxMTYxNDAwMjZaMG0xCzAJ
+        BgNVBAYTAkVTMREwDwYDVQQHEwhBbGljYW50ZTERMA8GA1UECRMIQWxpY2FudGUx
+        GTAXBgNVBAoTEEt1bmcgRnUgU29mdHdhcmUxDTALBgNVBAsTBFRlY2gxDjAMBgNV
+        BAMTBXRsc2NhMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEsrKXF4nlitdxlFN9
+        0RJqKrVYVFKazkQqI1emRVu5AU6DeKttF5/oFLKNtF4zSGV4Cteq/DHusjrJkzBD
+        XRn/E6NtMGswDgYDVR0PAQH/BAQDAgGmMB0GA1UdJQQWMBQGCCsGAQUFBwMCBggr
+        BgEFBQcDATAPBgNVHRMBAf8EBTADAQH/MCkGA1UdDgQiBCAXMa0qTvDrxfU9MgAx
+        ddCpfdy0+w4q5qfTr1Xf300kfjAKBggqhkjOPQQDAgNHADBEAiBYYRkvfDWG0K+7
+        sLd/0twIn2TALm3bXWStoxtIaUVJygIgFbqvAfEytSatb4pnYWl0YcZ2pHV78ywO
+        ijz9+rMOI50=
+        -----END CERTIFICATE-----
+        
+peers:
+  org1-peer0.default:
+
+    url: grpcs://172.19.0.2:0
+
+    grpcOptions:
+      allow-insecure: false
+    tlsCACerts:
+      pem: |
+        -----BEGIN CERTIFICATE-----
+        MIICRzCCAeygAwIBAgIRAMda3trk3dfvcSJkwAGaTLswCgYIKoZIzj0EAwIwbTEL
+        MAkGA1UEBhMCRVMxETAPBgNVBAcTCEFsaWNhbnRlMREwDwYDVQQJEwhBbGljYW50
+        ZTEZMBcGA1UEChMQS3VuZyBGdSBTb2Z0d2FyZTENMAsGA1UECxMEVGVjaDEOMAwG
+        A1UEAxMFdGxzY2EwHhcNMjYwMTE1MTM1ODQyWhcNMzYwMTE2MTM1ODQyWjBtMQsw
+        CQYDVQQGEwJFUzERMA8GA1UEBxMIQWxpY2FudGUxETAPBgNVBAkTCEFsaWNhbnRl
+        MRkwFwYDVQQKExBLdW5nIEZ1IFNvZnR3YXJlMQ0wCwYDVQQLEwRUZWNoMQ4wDAYD
+        VQQDEwV0bHNjYTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABFxxzOB+0uIDuZbf
+        KqAQFioN8FEP2QyuNG5qMjcsJpZtJAXFicW0O8OgVhlA6pgRNGgdN6TD+y9N73jJ
+        1LDuNhGjbTBrMA4GA1UdDwEB/wQEAwIBpjAdBgNVHSUEFjAUBggrBgEFBQcDAgYI
+        KwYBBQUHAwEwDwYDVR0TAQH/BAUwAwEB/zApBgNVHQ4EIgQguijBqkqHOlqa6Bkb
+        zJHOv27Fiy3ZeJjSPHjxFQQF71UwCgYIKoZIzj0EAwIDSQAwRgIhAPyisSf39Ba3
+        5vZG3hjZ+zu9kw/d+CPC/DfDktUj7FKSAiEArw5mHp4kScD+CcCdF3HAYHhrlBTi
+        2izJ24Q5OOYQgA0=
+        -----END CERTIFICATE-----
+        
+certificateAuthorities:
+  
+  ord-ca.default:
+
+    url: https://ord-ca.default.svc.cluster.local:443
+
+
+    registrar:
+        enrollId: enroll
+        enrollSecret: "enrollpw"
+
+    caName: ca
+    tlsCACerts:
+      pem: 
+       - |
+            -----BEGIN CERTIFICATE-----
+            MIICejCCAiGgAwIBAgIRAJ21okpBE08jE0fZsvQQkWIwCgYIKoZIzj0EAwIwUjET
+            MBEGA1UEBhMKQ2FsaWZvcm5pYTEJMAcGA1UEBxMAMQkwBwYDVQQJEwAxFDASBgNV
+            BAoTC0h5cGVybGVkZ2VyMQ8wDQYDVQQLEwZGYWJyaWMwHhcNMjYwMTE1MTQwMDI2
+            WhcNMzYwMTE2MTQwMDI2WjBSMRMwEQYDVQQGEwpDYWxpZm9ybmlhMQkwBwYDVQQH
+            EwAxCTAHBgNVBAkTADEUMBIGA1UEChMLSHlwZXJsZWRnZXIxDzANBgNVBAsTBkZh
+            YnJpYzBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABPx2ibVgYXS6Kcf2BCkNn4vN
+            3xE20aVjcxawUG/cPg5OeU3QjrZOPZYJ2LWs3NsYdknT528odiM5fx/py/QzaXyj
+            gdcwgdQwDgYDVR0PAQH/BAQDAgGmMB0GA1UdJQQWMBQGCCsGAQUFBwMCBggrBgEF
+            BQcDATAPBgNVHRMBAf8EBTADAQH/MCkGA1UdDgQiBCD+XkGiti3ax0v6fTVWn56w
+            QnzbWZH7+Har1w42twagNzBnBgNVHREEYDBegglsb2NhbGhvc3SCBm9yZC1jYYIO
+            b3JkLWNhLmRlZmF1bHSCIG9yZC1jYS5kZWZhdWx0LnN2Yy5jbHVzdGVyLmxvY2Fs
+            ghFvcmQtY2EubG9jYWxoby5zdIcEfwAAATAKBggqhkjOPQQDAgNHADBEAiAh9NAi
+            u1KU//dyJMnQfxxeCHFoXGt6X5Up6Gt6x1UhAgIgF2AkkrRjCx6r1qM3Pdbei2oO
+            Rwvc4bvsq9yNbcweshM=
+            -----END CERTIFICATE-----
+            
+  
+  org1-ca.default:
+
+    url: https://org1-ca.default.svc.cluster.local:443
+
+
+    registrar:
+        enrollId: enroll
+        enrollSecret: "enrollpw"
+
+    caName: ca
+    tlsCACerts:
+      pem: 
+       - |
+            -----BEGIN CERTIFICATE-----
+            MIICfzCCAiWgAwIBAgIRAP8KZDtvFh3UqIQWKPyZBjowCgYIKoZIzj0EAwIwUjET
+            MBEGA1UEBhMKQ2FsaWZvcm5pYTEJMAcGA1UEBxMAMQkwBwYDVQQJEwAxFDASBgNV
+            BAoTC0h5cGVybGVkZ2VyMQ8wDQYDVQQLEwZGYWJyaWMwHhcNMjYwMTE1MTM1ODQy
+            WhcNMzYwMTE2MTM1ODQyWjBSMRMwEQYDVQQGEwpDYWxpZm9ybmlhMQkwBwYDVQQH
+            EwAxCTAHBgNVBAkTADEUMBIGA1UEChMLSHlwZXJsZWRnZXIxDzANBgNVBAsTBkZh
+            YnJpYzBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABANz1X0aixcZHQ795dgZa0q/
+            T6O1tshqhlymBg1mKktrx/Ob78cH1l2yHtiiJeW8/OPTiYw/ZkemGsfrCtRkzNWj
+            gdswgdgwDgYDVR0PAQH/BAQDAgGmMB0GA1UdJQQWMBQGCCsGAQUFBwMCBggrBgEF
+            BQcDATAPBgNVHRMBAf8EBTADAQH/MCkGA1UdDgQiBCA4NtLQ4kpQoCmYruQ81Dsy
+            JvLD702dnnZS5DOA6T6agDBrBgNVHREEZDBigglsb2NhbGhvc3SCB29yZzEtY2GC
+            D29yZzEtY2EuZGVmYXVsdIIhb3JnMS1jYS5kZWZhdWx0LnN2Yy5jbHVzdGVyLmxv
+            Y2FsghJvcmcxLWNhLmxvY2FsaG8uc3SHBH8AAAEwCgYIKoZIzj0EAwIDSAAwRQIg
+            VADVx9IDZWnQcEIndoEP6bHzresZt/uFNV+cPyPmqtMCIQDIgGx2e8vibrBe6FTc
+            dzAHEDHiMpBg1ISAjyS1hbn4Bw==
+            -----END CERTIFICATE-----
+            
+
+channels:
+  _default:
+    orderers:
+      - ord-node1.default
+    peers:
+       org1-peer0.default:
+        discover: true
+        endorsingPeer: true
+        chaincodeQuery: true
+        ledgerQuery: true
+        eventSource: true
+

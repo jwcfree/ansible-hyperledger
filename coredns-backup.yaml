@@ -7,47 +7,38 @@ data:
         ip6.arpa\n       ttl 30\n    }\n    prometheus :9153\n    forward . /etc/resolv.conf
         {\n       max_concurrent 1000\n    }\n    cache 30\n    loop\n    reload\n
         \   loadbalance\n}\n"
-    NodeHosts: '192.168.0.14 l029
-
-        '
 kind: ConfigMap
 metadata:
     annotations:
-        objectset.rio.cattle.io/applied: H4sIAAAAAAAA/4yQwWrzMBCEX0Xs2fEf20nsX9BDybH02lMva2kdq1Z2g6SkBJN3L8IUCiVtbyNGOzvfzoAn90IhOmHQcKmgAIsJQc+wl0CD8wQaSr1t1PzKSilFIUiIix4JfRoXHQjtdZHTuafAlCgq488xUSi9wK2AybEFDXvhwR2e8QQFHCnh50ZkloTJCcf8lP6NTIqUyuCkNJiSp9LJP5czoLjryztTWB0uE2iYmvjFuVSFenJsHx6tFf41gvGY6Y0Eshz/9D2e0OSZfIJVvMZExwzusSf/I9SIcQQNvaG6a+r/XVdV7abBddPtsN9W66Eedi0N7aberM22zaHf6t0tcPsIAAD//8Ix+PfoAQAA
-        objectset.rio.cattle.io/id: ''
-        objectset.rio.cattle.io/owner-gvk: k3s.cattle.io/v1, Kind=Addon
-        objectset.rio.cattle.io/owner-name: coredns
-        objectset.rio.cattle.io/owner-namespace: kube-system
-    creationTimestamp: '2025-11-19T20:32:10Z'
-    labels:
-        objectset.rio.cattle.io/hash: bce283298811743a0386ab510f2f67ef74240c57
+        kubectl.kubernetes.io/last-applied-configuration: '{"apiVersion":"v1","data":{"Corefile":".:53
+            {\n    errors\n    health {\n       lameduck 5s\n    }\n    rewrite name
+            ord-node1-admin.default istio-ingressgateway.istio-system.svc.cluster.local\n    rewrite
+            name regex (.*)\\.localho\\.st istio-ingressgateway.istio-system.svc.cluster.local\n    hosts
+            {\n       fallthrough\n    }\n    ready\n    kubernetes cluster.local
+            in-addr.arpa ip6.arpa {\n       pods insecure\n       fallthrough in-addr.arpa
+            ip6.arpa\n       ttl 30\n    }\n    prometheus :9153\n    forward . /etc/resolv.conf
+            {\n       max_concurrent 1000\n    }\n    cache 30\n    loop\n    reload\n    loadbalance\n}\n"},"kind":"ConfigMap","metadata":{"annotations":{},"name":"coredns","namespace":"kube-system"}}
+
+            '
+    creationTimestamp: '2026-01-14T13:15:13Z'
     managedFields:
     -   apiVersion: v1
         fieldsType: FieldsV1
         fieldsV1:
             f:data: {}
-            f:metadata:
-                f:annotations:
-                    .: {}
-                    f:objectset.rio.cattle.io/applied: {}
-                    f:objectset.rio.cattle.io/id: {}
-                    f:objectset.rio.cattle.io/owner-gvk: {}
-                    f:objectset.rio.cattle.io/owner-name: {}
-                    f:objectset.rio.cattle.io/owner-namespace: {}
-                f:labels:
-                    .: {}
-                    f:objectset.rio.cattle.io/hash: {}
-        manager: deploy@l029
+        manager: kubeadm
         operation: Update
-        time: '2025-11-19T20:32:10Z'
+        time: '2026-01-14T13:15:13Z'
     -   apiVersion: v1
         fieldsType: FieldsV1
         fieldsV1:
-            f:data:
-                f:NodeHosts: {}
-        manager: k3s-supervisor@l029
+            f:metadata:
+                f:annotations:
+                    .: {}
+                    f:kubectl.kubernetes.io/last-applied-configuration: {}
+        manager: kubectl-client-side-apply
         operation: Update
-        time: '2025-11-19T20:32:12Z'
+        time: '2026-01-16T14:19:01Z'
     -   apiVersion: v1
         fieldsType: FieldsV1
         fieldsV1:
@@ -55,8 +46,8 @@ metadata:
                 f:Corefile: {}
         manager: OpenAPI-Generator
         operation: Update
-        time: '2025-11-19T20:51:20Z'
+        time: '2026-01-16T14:46:21Z'
     name: coredns
     namespace: kube-system
-    resourceVersion: '1071'
-    uid: b9dcc76e-78d7-4a54-8f88-474ed37aa97b
+    resourceVersion: '454392'
+    uid: 351b3ce0-bd67-42e8-b03e-7e45412e15a0
