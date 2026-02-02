@@ -11,11 +11,33 @@ ca_enroll_pw: "enrollpw"
 
 # Peer instances
 peer_instances:
+  # Org1MSP - 2 peers
   - name: "org1-peer0"
     ca_name: "org1-ca"
     ca_namespace: "default"
     ca_port: 7054
-    enroll_id: "peer"
+    enroll_id: "peer"      # existing identity
     enroll_pw: "peerpw"
     mspid: "Org1MSP"
-
+  - name: "org1-peer1"
+    ca_name: "org1-ca"
+    ca_namespace: "default"
+    ca_port: 7054
+    enroll_id: "peer1"     # new identity
+    enroll_pw: "peer1pw"
+    mspid: "Org1MSP"
+  # InsuranceMSP - 2 peers
+  - name: "insurance-peer0"
+    ca_name: "insurance-ca"
+    ca_namespace: "default"
+    ca_port: 7054
+    enroll_id: "peer0"
+    enroll_pw: "peer0pw"
+    mspid: "InsuranceMSP"
+  - name: "insurance-peer1"
+    ca_name: "insurance-ca"
+    ca_namespace: "default"
+    ca_port: 7054
+    enroll_id: "peer1"
+    enroll_pw: "peer1pw"
+    mspid: "InsuranceMSP"

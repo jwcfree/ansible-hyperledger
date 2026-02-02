@@ -13,7 +13,8 @@
           --capacity={{ orderer_capacity }} \
           --name={{ orderer_instance.name }} \
           --ca-name={{ orderer_instance.ca_name }}.{{ orderer_instance.ca_namespace }} \
-          --ca-port={{ orderer_instance.ca_port | default(7054) }}
+          --ca-port={{ orderer_instance.ca_port | default(7054) }} \
+          --admin-hosts={{ orderer_instance.admin_host | default(orderer_instance.name + '-admin.default') }}
       register: orderer_create_result
       failed_when: false
       changed_when: orderer_create_result.rc == 0

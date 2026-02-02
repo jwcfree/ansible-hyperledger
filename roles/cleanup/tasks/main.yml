@@ -5,193 +5,177 @@
       debug:
         msg: "PHASE 1: Cleaning up existing installation..."
 
-    - name: Delete Hyperledger Fabric Custom Resources
-      kubernetes.core.k8s:
-        state: absent
-        api_version: "{{ item.api_version }}"
-        kind: "{{ item.kind }}"
-        namespace: "{{ item.namespace | default('') }}"
-        wait: false
-      loop:
-        - { api_version: "hlf.kungfusoftware.es/v1alpha1", kind: "FabricOrdererNode", namespace: "" }
-        - { api_version: "hlf.kungfusoftware.es/v1alpha1", kind: "FabricPeer", namespace: "" }
-        - { api_version: "hlf.kungfusoftware.es/v1alpha1", kind: "FabricCA", namespace: "" }
-        - { api_version: "hlf.kungfusoftware.es/v1alpha1", kind: "FabricChaincode", namespace: "" }
-        - { api_version: "hlf.kungfusoftware.es/v1alpha1", kind: "FabricMainChannel", namespace: "" }
-        - { api_version: "hlf.kungfusoftware.es/v1alpha1", kind: "FabricFollowerChannel", namespace: "" }
+    # STEP 1: Get list of existing HLF Helm releases (CA, Peer, Orderer)
+    - name: Get HLF Helm releases
+      shell: helm list -A --no-headers 2>/dev/null | awk '{print $1}' || true
+      register: helm_releases
+      changed_when: false
+
+    - name: Display found Helm releases
+      debug:
+        msg: "Found Helm releases: {{ helm_releases.stdout_lines | default([]) }}"
+
+    # STEP 2: Uninstall all HLF component Helm releases
+    - name: Uninstall HLF component Helm releases
+      shell: helm uninstall {{ item }} 2>/dev/null || true
+      loop: "{{ helm_releases.stdout_lines | default([]) }}"
+      when: helm_releases.stdout_lines | length > 0
       ignore_errors: true
 
-    - name: Wait for resources to be deleted
-      pause:
-        seconds: 20
-
-    - name: Delete Istio Gateway and VirtualServices in default namespace
-      kubernetes.core.k8s:
-        state: absent
-        kind: "{{ item }}"
-        namespace: default
-      loop:
-        - Gateway
-        - VirtualService
-      ignore_errors: true
-
-    - name: Uninstall Helm releases
+    # STEP 3: Uninstall HLF Operator if exists
+    - name: Uninstall HLF Operator Helm release
       kubernetes.core.helm:
         name: hlf-operator
         namespace: default
         state: absent
       ignore_errors: true
 
-    - name: Force delete HLF operator pods
-      kubernetes.core.k8s:
-        state: absent
-        kind: Pod
-        namespace: default
-        label_selectors:
-          - "app.kubernetes.io/name=hlf-operator"
-      ignore_errors: true
-
-    - name: Force delete Istio operator pods
-      kubernetes.core.k8s:
-        state: absent
-        kind: Pod
-        namespace: istio-operator
-        label_selectors:
-          - "name=istio-operator"
-      ignore_errors: true
-
-    - name: Check if Istio is installed
-      command: which istioctl
-      register: istioctl_check
+    # STEP 4: Delete Deployments directly
+    - name: Get all deployments in default namespace
+      shell: kubectl get deployments -n default --no-headers 2>/dev/null | awk '{print $1}' || true
+      register: deployments_list
       changed_when: false
-      failed_when: false
 
-    - name: Download Istio if not present
-      get_url:
-        url: "https://istio.io/downloadIstio"
-        dest: "/tmp/download_istio.sh"
-        mode: '0755'
-      when: istioctl_check.rc != 0
+    - name: Delete HLF-related deployments
+      shell: kubectl delete deployment {{ item }} -n default --grace-period=0 --force 2>/dev/null || true
+      loop: "{{ deployments_list.stdout_lines | default([]) }}"
+      when: 
+        - deployments_list.stdout_lines | length > 0
+        - item is regex('(ca|peer|orderer|ord-)')
+      ignore_errors: true
 
-    - name: Download and extract Istio
+    # STEP 5: Delete Custom Resources and remove finalizers
+    - name: Check if FabricCA CRD exists
+      shell: kubectl get crd fabriccas.hlf.kungfusoftware.es 2>/dev/null && echo "exists" || echo "not_found"
+      register: fabricca_crd_check
+      changed_when: false
+
+    - name: Get FabricCA resources
+      shell: kubectl get fabriccas.hlf.kungfusoftware.es -A -o json 2>/dev/null || echo '{"items":[]}'
+      register: fabricca_resources
+      when: "'exists' in fabricca_crd_check.stdout"
+      changed_when: false
+
+    - name: Remove finalizers from FabricCAs and delete
       shell: |
-        cd /tmp
-        ISTIO_VERSION={{ istio_version }} bash download_istio.sh
-      args:
-        creates: "/tmp/istio-{{ istio_version }}/bin/istioctl"
-      when: istioctl_check.rc != 0
+        kubectl patch fabricca {{ item.metadata.name }} -n {{ item.metadata.namespace | default('default') }} \
+          --type=merge -p '{"metadata":{"finalizers":null}}' 2>/dev/null || true
+        kubectl delete fabricca {{ item.metadata.name }} -n {{ item.metadata.namespace | default('default') }} \
+          --grace-period=0 --force 2>/dev/null || true
+      loop: "{{ (fabricca_resources.stdout | default('{}') | from_json)['items'] | default([]) }}"
+      when: 
+        - "'exists' in fabricca_crd_check.stdout"
+        - (fabricca_resources.stdout | default('{}') | from_json)['items'] | default([]) | length > 0
+      ignore_errors: true
 
-    - name: Uninstall Istio
+    - name: Check if FabricPeer CRD exists
+      shell: kubectl get crd fabricpeers.hlf.kungfusoftware.es 2>/dev/null && echo "exists" || echo "not_found"
+      register: fabricpeer_crd_check
+      changed_when: false
+
+    - name: Get FabricPeer resources
+      shell: kubectl get fabricpeers.hlf.kungfusoftware.es -A -o json 2>/dev/null || echo '{"items":[]}'
+      register: fabricpeer_resources
+      when: "'exists' in fabricpeer_crd_check.stdout"
+      changed_when: false
+
+    - name: Remove finalizers from FabricPeers and delete
       shell: |
-        export PATH=/tmp/istio-{{ istio_version }}/bin:$PATH
-        istioctl uninstall --purge -y
-      ignore_errors: true
-      when: istioctl_check.rc == 0 or (stat is defined and stat.stat.exists)
-
-    - name: Delete Istio secrets
-      kubernetes.core.k8s:
-        state: absent
-        kind: Secret
-        namespace: istio-system
+        kubectl patch fabricpeer {{ item.metadata.name }} -n {{ item.metadata.namespace | default('default') }} \
+          --type=merge -p '{"metadata":{"finalizers":null}}' 2>/dev/null || true
+        kubectl delete fabricpeer {{ item.metadata.name }} -n {{ item.metadata.namespace | default('default') }} \
+          --grace-period=0 --force 2>/dev/null || true
+      loop: "{{ (fabricpeer_resources.stdout | default('{}') | from_json)['items'] | default([]) }}"
+      when:
+        - "'exists' in fabricpeer_crd_check.stdout"
+        - (fabricpeer_resources.stdout | default('{}') | from_json)['items'] | default([]) | length > 0
       ignore_errors: true
 
-    - name: Delete specific Istio secrets
-      kubernetes.core.k8s:
-        state: absent
-        kind: Secret
-        name: "{{ item }}"
-        namespace: istio-system
-      loop:
-        - istio-ca-root-cert
-        - cacerts
+    - name: Check if FabricOrdererNode CRD exists
+      shell: kubectl get crd fabricorderernodes.hlf.kungfusoftware.es 2>/dev/null && echo "exists" || echo "not_found"
+      register: fabricorderer_crd_check
+      changed_when: false
+
+    - name: Get FabricOrdererNode resources
+      shell: kubectl get fabricorderernodes.hlf.kungfusoftware.es -A -o json 2>/dev/null || echo '{"items":[]}'
+      register: fabricorderer_resources
+      when: "'exists' in fabricorderer_crd_check.stdout"
+      changed_when: false
+
+    - name: Remove finalizers from FabricOrdererNodes and delete
+      shell: |
+        kubectl patch fabricorderernode {{ item.metadata.name }} -n {{ item.metadata.namespace | default('default') }} \
+          --type=merge -p '{"metadata":{"finalizers":null}}' 2>/dev/null || true
+        kubectl delete fabricorderernode {{ item.metadata.name }} -n {{ item.metadata.namespace | default('default') }} \
+          --grace-period=0 --force 2>/dev/null || true
+      loop: "{{ (fabricorderer_resources.stdout | default('{}') | from_json)['items'] | default([]) }}"
+      when:
+        - "'exists' in fabricorderer_crd_check.stdout"
+        - (fabricorderer_resources.stdout | default('{}') | from_json)['items'] | default([]) | length > 0
       ignore_errors: true
 
-    - name: Delete Istio namespaces
-      kubernetes.core.k8s:
-        state: absent
-        kind: Namespace
-        name: "{{ item }}"
-        wait: false
-      loop:
-        - istio-operator
-        - istio-system
-      ignore_errors: true
+    # STEP 6: Wait a moment for deletions to propagate
+    - name: Wait for resource deletions to propagate
+      pause:
+        seconds: 5
 
-    - name: Wait for namespace deletion
-      kubernetes.core.k8s_info:
-        kind: Namespace
-        name: "{{ item }}"
-      register: ns_check
-      until: ns_check.resources | length == 0
-      retries: "{{ ((cleanup_wait_timeout | default(120) | int) / 3) | int }}"
-      delay: 3
-      loop:
-        - istio-operator
-        - istio-system
-      ignore_errors: true
-
-    - name: Force delete namespace finalizers
-      kubernetes.core.k8s:
-        state: present
-        kind: Namespace
-        name: istio-system
-        definition:
-          metadata:
-            finalizers: null
-      ignore_errors: true
-
+    # STEP 7: Delete CRDs (remove finalizers first to prevent hanging)
     - name: Get HLF CRDs
       shell: kubectl get crd 2>/dev/null | grep hlf.kungfusoftware.es | awk '{print $1}' || true
       register: hlf_crds_output
       changed_when: false
-      failed_when: false
+
+    - name: Remove finalizers from HLF CRDs
+      shell: kubectl patch crd {{ item }} --type=merge -p '{"metadata":{"finalizers":null}}' 2>/dev/null || true
+      loop: "{{ hlf_crds_output.stdout_lines | default([]) }}"
+      when: hlf_crds_output.stdout_lines | length > 0
+      ignore_errors: true
 
     - name: Delete HLF Custom Resource Definitions
-      kubernetes.core.k8s:
-        state: absent
-        kind: CustomResourceDefinition
-        name: "{{ item }}"
-        wait: false
-      loop: "{{ hlf_crds_output.stdout_lines | default([]) | select('match', '.*') | list }}"
-      ignore_errors: true
+      shell: kubectl delete crd {{ item }} 2>/dev/null || true
+      loop: "{{ hlf_crds_output.stdout_lines | default([]) }}"
       when: hlf_crds_output.stdout_lines | length > 0
+      ignore_errors: true
 
-    - name: Get Istio CRDs
-      shell: kubectl get crd 2>/dev/null | grep istio.io | awk '{print $1}' || true
-      register: istio_crds_output
+    # STEP 8: Delete remaining pods, services, PVCs, secrets
+    - name: Delete remaining pods in default namespace (HLF related)
+      shell: |
+        kubectl delete pods -n default -l app=hlf-ca --grace-period=0 --force 2>/dev/null || true
+        kubectl delete pods -n default -l app=hlf-peer --grace-period=0 --force 2>/dev/null || true
+        kubectl delete pods -n default -l app=hlf-ordnode --grace-period=0 --force 2>/dev/null || true
+        kubectl delete pods -n default -l app.kubernetes.io/name=hlf-operator --grace-period=0 --force 2>/dev/null || true
+      ignore_errors: true
+
+    - name: Get remaining HLF pods by name pattern
+      shell: kubectl get pods -n default --no-headers 2>/dev/null | grep -E '(ca-|peer|ord-)' | awk '{print $1}' || true
+      register: remaining_pods
       changed_when: false
-      failed_when: false
 
-    - name: Delete Istio Custom Resource Definitions
-      kubernetes.core.k8s:
-        state: absent
-        kind: CustomResourceDefinition
-        name: "{{ item }}"
-        wait: false
-      loop: "{{ istio_crds_output.stdout_lines | default([]) | select('match', '.*') | list }}"
-      ignore_errors: true
-      when: istio_crds_output.stdout_lines | length > 0
-
-    - name: Delete Istio webhooks
-      kubernetes.core.k8s:
-        state: absent
-        kind: "{{ item.kind }}"
-        name: "{{ item.name }}"
-      loop:
-        - { kind: "MutatingWebhookConfiguration", name: "istio-sidecar-injector" }
-        - { kind: "MutatingWebhookConfiguration", name: "istio-revision-tag-default" }
-        - { kind: "ValidatingWebhookConfiguration", name: "istio-validator-istio-system" }
-        - { kind: "ValidatingWebhookConfiguration", name: "istiod-default-validator" }
+    - name: Force delete remaining HLF pods
+      shell: kubectl delete pod {{ item }} -n default --grace-period=0 --force 2>/dev/null || true
+      loop: "{{ remaining_pods.stdout_lines | default([]) }}"
+      when: remaining_pods.stdout_lines | length > 0
       ignore_errors: true
 
-    - name: Delete CA secrets
-      kubernetes.core.k8s:
-        state: absent
-        kind: Secret
-        namespace: default
-        label_selectors:
-          - "app=hlf-ca"
-        wait: false
+    - name: Delete HLF services
+      shell: |
+        kubectl delete services -n default -l app=hlf-ca 2>/dev/null || true
+        kubectl delete services -n default -l app=hlf-peer 2>/dev/null || true
+        kubectl delete services -n default -l app=hlf-ordnode 2>/dev/null || true
+      ignore_errors: true
+
+    - name: Delete HLF PVCs
+      shell: |
+        kubectl delete pvc -n default -l app=hlf-ca 2>/dev/null || true
+        kubectl delete pvc -n default -l app=hlf-peer 2>/dev/null || true
+        kubectl delete pvc -n default -l app=hlf-ordnode 2>/dev/null || true
+      ignore_errors: true
+
+    - name: Delete HLF secrets
+      shell: |
+        kubectl delete secrets -n default -l app=hlf-ca 2>/dev/null || true
+        kubectl delete secrets -n default -l app=hlf-peer 2>/dev/null || true
+        kubectl delete secrets -n default -l app=hlf-ordnode 2>/dev/null || true
       ignore_errors: true
 
     - name: Delete specific CA secrets
@@ -200,45 +184,140 @@
         kind: Secret
         name: "{{ item }}"
         namespace: default
-        wait: false
       loop:
         - org1-ca-ca
         - org1-ca-tlsca
+        - org2-ca-ca
+        - org2-ca-tlsca
+        - org3-ca-ca
+        - org3-ca-tlsca
         - ord-ca-ca
         - ord-ca-tlsca
         - wallet
       ignore_errors: true
 
-    - name: Delete CA pods
-      kubernetes.core.k8s:
-        state: absent
-        kind: Pod
-        namespace: default
-        label_selectors:
-          - "app=hlf-ca"
-      ignore_errors: true
+    # STEP 9: Istio cleanup (only if installed)
+    - name: Check if Istio CRDs exist
+      shell: kubectl get crd 2>/dev/null | grep istio.io | wc -l
+      register: istio_crd_count
+      changed_when: false
 
-    - name: Delete CA PVCs
-      kubernetes.core.k8s:
-        state: absent
-        kind: PersistentVolumeClaim
-        namespace: default
-        label_selectors:
-          - "app=hlf-ca"
-        wait: false
-      ignore_errors: true
+    - name: Istio cleanup block
+      when: istio_crd_count.stdout | int > 0
+      block:
+        - name: Delete Istio Gateway and VirtualServices
+          kubernetes.core.k8s:
+            state: absent
+            kind: "{{ item }}"
+            namespace: default
+          loop:
+            - Gateway
+            - VirtualService
+          ignore_errors: true
 
+        - name: Check if istioctl is available
+          command: which istioctl
+          register: istioctl_check
+          changed_when: false
+          failed_when: false
+
+        - name: Check if downloaded istioctl exists
+          stat:
+            path: "/tmp/istio-{{ istio_version }}/bin/istioctl"
+          register: istioctl_downloaded
+
+        - name: Download Istio if not present
+          get_url:
+            url: "https://istio.io/downloadIstio"
+            dest: "/tmp/download_istio.sh"
+            mode: '0755'
+          when: istioctl_check.rc != 0 and not istioctl_downloaded.stat.exists
+
+        - name: Download and extract Istio
+          shell: |
+            cd /tmp
+            ISTIO_VERSION={{ istio_version }} bash download_istio.sh
+          args:
+            creates: "/tmp/istio-{{ istio_version }}/bin/istioctl"
+          when: istioctl_check.rc != 0 and not istioctl_downloaded.stat.exists
+
+        - name: Set istioctl path
+          set_fact:
+            istioctl_bin: "{{ istioctl_check.rc == 0 | ternary('istioctl', '/tmp/istio-' + istio_version + '/bin/istioctl') }}"
+
+        - name: Uninstall Istio
+          shell: "{{ istioctl_bin }} uninstall --purge -y"
+          ignore_errors: true
+
+        - name: Delete Istio namespaces
+          kubernetes.core.k8s:
+            state: absent
+            kind: Namespace
+            name: "{{ item }}"
+          loop:
+            - istio-operator
+            - istio-system
+          ignore_errors: true
+
+        - name: Get Istio CRDs
+          shell: kubectl get crd 2>/dev/null | grep istio.io | awk '{print $1}' || true
+          register: istio_crds_output
+          changed_when: false
+
+        - name: Remove finalizers from Istio CRDs
+          shell: kubectl patch crd {{ item }} --type=merge -p '{"metadata":{"finalizers":null}}' 2>/dev/null || true
+          loop: "{{ istio_crds_output.stdout_lines | default([]) }}"
+          when: istio_crds_output.stdout_lines | length > 0
+          ignore_errors: true
+
+        - name: Delete Istio CRDs
+          shell: kubectl delete crd {{ item }} 2>/dev/null || true
+          loop: "{{ istio_crds_output.stdout_lines | default([]) }}"
+          when: istio_crds_output.stdout_lines | length > 0
+          ignore_errors: true
+
+        - name: Delete Istio webhooks
+          kubernetes.core.k8s:
+            state: absent
+            kind: "{{ item.kind }}"
+            name: "{{ item.name }}"
+          loop:
+            - { kind: "MutatingWebhookConfiguration", name: "istio-sidecar-injector" }
+            - { kind: "MutatingWebhookConfiguration", name: "istio-revision-tag-default" }
+            - { kind: "ValidatingWebhookConfiguration", name: "istio-validator-istio-system" }
+            - { kind: "ValidatingWebhookConfiguration", name: "istiod-default-validator" }
+          ignore_errors: true
+
+    - name: Display Istio not installed
+      debug:
+        msg: "Istio not installed, skipping Istio cleanup"
+      when: istio_crd_count.stdout | int == 0
+
+    # STEP 10: Final verification
     - name: Wait for cluster to stabilize
       pause:
-        seconds: 30
+        seconds: 5
 
-    - name: Check cluster health
-      kubernetes.core.k8s_info:
-        kind: Node
-      register: cluster_nodes
+    - name: Verify cleanup - check remaining resources
+      shell: |
+        echo "=== Remaining HLF Pods ==="
+        kubectl get pods -n default 2>/dev/null | grep -E '(ca-|peer|ord-)' || echo "None"
+        echo ""
+        echo "=== Remaining HLF Deployments ==="
+        kubectl get deployments -n default 2>/dev/null | grep -E '(ca|peer|ord)' || echo "None"
+        echo ""
+        echo "=== Remaining HLF CRDs ==="
+        kubectl get crd 2>/dev/null | grep hlf || echo "None"
+        echo ""
+        echo "=== Remaining Helm Releases ==="
+        helm list -A 2>/dev/null | grep -E '(ca|peer|ord|hlf)' || echo "None"
+      register: verification_output
       changed_when: false
+
+    - name: Display verification results
+      debug:
+        msg: "{{ verification_output.stdout_lines }}"
 
     - name: Display cleanup completion
       debug:
         msg: "✓ Cleanup completed!"
-

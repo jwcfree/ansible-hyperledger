@@ -28,6 +28,9 @@
                   health {
                      lameduck 5s
                   }
+                  rewrite name ord-node1-admin.default istio-ingressgateway.istio-system.svc.cluster.local
+                  rewrite name ord-node2-admin.default istio-ingressgateway.istio-system.svc.cluster.local
+                  rewrite name ord-node3-admin.default istio-ingressgateway.istio-system.svc.cluster.local
                   rewrite name regex (.*)\.localho\.st istio-ingressgateway.istio-system.svc.cluster.local
                   hosts {
                      fallthrough

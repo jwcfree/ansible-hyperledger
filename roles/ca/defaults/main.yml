@@ -13,14 +13,21 @@ ca_init_wait_timeout: 60
 
 # CA instances
 ca_instances:
+  # Org1 CA
   - name: "org1-ca"
     hosts:
       - "org1-ca.default.svc.cluster.local"
       - "org1-ca.localho.st"
     istio_port: 443
+  # Insurance Organization CA
+  - name: "insurance-ca"
+    hosts:
+      - "insurance-ca.default.svc.cluster.local"
+      - "insurance-ca.localho.st"
+    istio_port: 443
+  # Orderer CA
   - name: "ord-ca"
     hosts:
       - "ord-ca.default.svc.cluster.local"
       - "ord-ca.localho.st"
     istio_port: 443
-

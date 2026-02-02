@@ -1,53 +1,24 @@
 apiVersion: v1
 data:
-    Corefile: ".:53 {\n    errors\n    health {\n       lameduck 5s\n    }\n    rewrite
-        name regex (.*)\\.localho\\.st istio-ingressgateway.istio-system.svc.cluster.local\n
-        \   hosts {\n       fallthrough\n    }\n    ready\n    kubernetes cluster.local
-        in-addr.arpa ip6.arpa {\n       pods insecure\n       fallthrough in-addr.arpa
-        ip6.arpa\n       ttl 30\n    }\n    prometheus :9153\n    forward . /etc/resolv.conf
-        {\n       max_concurrent 1000\n    }\n    cache 30\n    loop\n    reload\n
-        \   loadbalance\n}\n"
+    Corefile: ".:53 {\n    errors\n    health {\n       lameduck 5s\n    }\n    ready\n
+        \   kubernetes cluster.local in-addr.arpa ip6.arpa {\n       pods insecure\n
+        \      fallthrough in-addr.arpa ip6.arpa\n       ttl 30\n    }\n    prometheus
+        :9153\n    forward . /etc/resolv.conf {\n       max_concurrent 1000\n    }\n
+        \   cache 30\n    loop\n    reload\n    loadbalance\n}\n"
 kind: ConfigMap
 metadata:
-    annotations:
-        kubectl.kubernetes.io/last-applied-configuration: '{"apiVersion":"v1","data":{"Corefile":".:53
-            {\n    errors\n    health {\n       lameduck 5s\n    }\n    rewrite name
-            ord-node1-admin.default istio-ingressgateway.istio-system.svc.cluster.local\n    rewrite
-            name regex (.*)\\.localho\\.st istio-ingressgateway.istio-system.svc.cluster.local\n    hosts
-            {\n       fallthrough\n    }\n    ready\n    kubernetes cluster.local
-            in-addr.arpa ip6.arpa {\n       pods insecure\n       fallthrough in-addr.arpa
-            ip6.arpa\n       ttl 30\n    }\n    prometheus :9153\n    forward . /etc/resolv.conf
-            {\n       max_concurrent 1000\n    }\n    cache 30\n    loop\n    reload\n    loadbalance\n}\n"},"kind":"ConfigMap","metadata":{"annotations":{},"name":"coredns","namespace":"kube-system"}}
-
-            '
-    creationTimestamp: '2026-01-14T13:15:13Z'
+    creationTimestamp: '2026-02-02T14:59:15Z'
     managedFields:
     -   apiVersion: v1
         fieldsType: FieldsV1
         fieldsV1:
-            f:data: {}
+            f:data:
+                .: {}
+                f:Corefile: {}
         manager: kubeadm
         operation: Update
-        time: '2026-01-14T13:15:13Z'
-    -   apiVersion: v1
-        fieldsType: FieldsV1
-        fieldsV1:
-            f:metadata:
-                f:annotations:
-                    .: {}
-                    f:kubectl.kubernetes.io/last-applied-configuration: {}
-        manager: kubectl-client-side-apply
-        operation: Update
-        time: '2026-01-16T14:19:01Z'
-    -   apiVersion: v1
-        fieldsType: FieldsV1
-        fieldsV1:
-            f:data:
-                f:Corefile: {}
-        manager: OpenAPI-Generator
-        operation: Update
-        time: '2026-01-16T14:46:21Z'
+        time: '2026-02-02T14:59:15Z'
     name: coredns
     namespace: kube-system
-    resourceVersion: '454392'
-    uid: 351b3ce0-bd67-42e8-b03e-7e45412e15a0
+    resourceVersion: '272'
+    uid: 41ccd543-85a1-49b2-9d9f-176189b731d5

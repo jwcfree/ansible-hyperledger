@@ -8,7 +8,8 @@ orderer_wait_timeout: 300
 ca_enroll_id: "enroll"
 ca_enroll_pw: "enrollpw"
 
-# Orderer instances
+# Orderer instances - 3 node Raft cluster
+# Each orderer needs an admin_host for channel management via Admin API
 orderer_instances:
   - name: "ord-node1"
     ca_name: "ord-ca"
@@ -17,4 +18,20 @@ orderer_instances:
     enroll_id: "orderer"
     enroll_pw: "ordererpw"
     mspid: "OrdererMSP"
-
+    admin_host: "ord-node1-admin.default"
+  - name: "ord-node2"
+    ca_name: "ord-ca"
+    ca_namespace: "default"
+    ca_port: 7054
+    enroll_id: "orderer2"
+    enroll_pw: "orderer2pw"
+    mspid: "OrdererMSP"
+    admin_host: "ord-node2-admin.default"
+  - name: "ord-node3"
+    ca_name: "ord-ca"
+    ca_namespace: "default"
+    ca_port: 7054
+    enroll_id: "orderer3"
+    enroll_pw: "orderer3pw"
+    mspid: "OrdererMSP"
+    admin_host: "ord-node3-admin.default"
